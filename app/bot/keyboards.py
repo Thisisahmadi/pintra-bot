@@ -124,8 +124,7 @@ def service_actions_keyboard(username: str) -> InlineKeyboardMarkup:
                 InlineKeyboardButton(text="🔄 بروزرسانی وضعیت", callback_data=f"svc_refresh:{username}"),
             ],
             [
-                InlineKeyboardButton(text="♻️ تمدید فوری", callback_data=f"svc_renew:{username}"),
-                InlineKeyboardButton(text="⏭ رزرو پلن بعدی", callback_data=f"svc_next:{username}"),
+                InlineKeyboardButton(text="♻️ تمدید سرویس", callback_data=f"svc_renew:{username}"),
             ],
         ]
     )

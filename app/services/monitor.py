@@ -44,8 +44,7 @@ def _quick_renew_keyboard(username: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text="♻️ تمدید فوری", callback_data=f"svc_renew:{username}"),
-                InlineKeyboardButton(text="⏭ رزرو پلن بعدی", callback_data=f"svc_next:{username}"),
+                InlineKeyboardButton(text="♻️ تمدید سرویس", callback_data=f"svc_renew:{username}"),
             ]
         ]
     )
@@ -189,7 +188,7 @@ async def _check_low_traffic_and_time_alerts(
             np_note = (
                 "\n✅ <i>پلن بعدی شما از قبل رزرو شده و پس از اتمام حجم به صورت خودکار فعال می‌شود.</i>"
                 if has_np
-                else "\n💡 برای جلوگیری از قطعی، همین الان سرویس خود را تمدید کنید یا پلن بعدی رزرو کنید:"
+                else "\n💡 برای جلوگیری از قطعی، همین الان سرویس خود را تمدید کنید:"
             )
             msg = (
                 f"⚠️ <b>هشدار کاهش حجم سرویس</b>\n"
@@ -229,7 +228,7 @@ async def _check_low_traffic_and_time_alerts(
                     np_note = (
                         "\n✅ <i>پلن بعدی شما از قبل رزرو شده و پس از پایان زمان فعال می‌شود.</i>"
                         if has_np
-                        else "\n💡 برای تمدید یا رزرو پلن بعدی از دکمه‌های زیر استفاده کنید:"
+                        else "\n💡 برای تمدید سرویس روی دکمه زیر بزنید:"
                     )
                     msg = (
                         f"⏳ <b>هشدار نزدیک شدن به تاریخ انقضا</b>\n"

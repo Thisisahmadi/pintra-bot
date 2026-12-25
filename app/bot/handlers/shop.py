@@ -93,22 +93,21 @@ async def show_renew_picker(message: Message, state: FSMContext) -> None:
         )
         return
 
-    rows = []
-    for acc in accounts:
-        rows.append(
-            [
-                InlineKeyboardButton(
-                    text=f"♻️ تمدید فوری {acc.pasarguard_username}",
-                    callback_data=f"svc_renew:{acc.pasarguard_username}",
-                ),
-                InlineKeyboardButton(
-                    text=f"⏭ پلن بعدی {acc.pasarguard_username}",
-                    callback_data=f"svc_next:{acc.pasarguard_username}",
-                ),
-            ]
-        )
+    if len(accounts) == 1:
+        await _send_plans_menu(message, mode="renew_now", target_username=accounts[0].pasarguard_username)
+        return
+
+    rows = [
+        [
+            InlineKeyboardButton(
+                text=f"♻️ تمدید سرویس {acc.pasarguard_username}",
+                callback_data=f"svc_renew:{acc.pasarguard_username}",
+            )
+        ]
+        for acc in accounts
+    ]
     await message.answer(
-        "⚡ <b>تمدید یا رزرو پلن بعدی سرویس</b>\n\nسرویس و نوع تمدید مورد نظر خود را انتخاب کنید:",
+        "⚡ <b>تمدید سرویس</b>\n\nسرویس مورد نظر برای تمدید را انتخاب کنید:",
         parse_mode="HTML",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
     )
@@ -118,13 +117,6 @@ async def show_renew_picker(message: Message, state: FSMContext) -> None:
 async def cb_service_renew(cb: CallbackQuery) -> None:
     username = cb.data.split(":", 1)[1]
     await _send_plans_menu(cb.message, mode="renew_now", target_username=username)
-    await cb.answer()
-
-
-@router.callback_query(F.data.startswith("svc_next:"))
-async def cb_service_next(cb: CallbackQuery) -> None:
-    username = cb.data.split(":", 1)[1]
-    await _send_plans_menu(cb.message, mode="next_plan", target_username=username)
     await cb.answer()
 
 

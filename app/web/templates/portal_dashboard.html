@@ -33,8 +33,7 @@
       📊 مصرف‌شده: <b>{{ format_bytes_gb(s.used) }}</b><br>
       📦 حجم کل: <b>{{ format_bytes_gb(s.limit) }}</b><br>
       ⏳ باقی‌مانده: <b>{{ format_bytes_gb(s.remaining) if s.remaining is not none else 'نامحدود' }}</b><br>
-      📅 تاریخ انقضا: <b>{{ ts_to_jalali(s.expire) }}</b><br>
-      ⏭ پلن بعدی: {% if s.has_next_plan %}<span class="badge b-ok">رزرو شده ✅</span>{% else %}<span style="color:var(--muted);">ندارد</span>{% endif %}
+      📅 تاریخ انقضا: <b>{{ ts_to_jalali(s.expire) }}</b>
     </div>
 
     {% if s.sub_url %}
@@ -48,8 +47,7 @@
     {% endif %}
 
     <div class="row" style="margin-top:14px;">
-      <a class="btn btn-sm btn-ok" href="/portal/shop?mode=renew_now&target={{ s.username }}">♻️ تمدید فوری</a>
-      <a class="btn btn-sm" href="/portal/shop?mode=next_plan&target={{ s.username }}">⏭ رزرو پلن بعدی</a>
+      <a class="btn btn-sm btn-ok" href="/portal/shop?mode=renew_now&target={{ s.username }}">♻️ تمدید سرویس</a>
     </div>
   </div>
   {% endfor %}

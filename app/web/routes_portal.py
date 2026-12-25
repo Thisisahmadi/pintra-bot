@@ -358,7 +358,7 @@ async def portal_shop(request: Request, mode: str = "new", target: str = ""):
     cust = await _get_portal_customer(request)
     if not cust:
         return RedirectResponse(url="/portal/login", status_code=303)
-    if mode not in ("new", "renew_now", "next_plan"):
+    if mode not in ("new", "renew_now"):
         mode = "new"
 
     factory = get_session_factory()
@@ -398,7 +398,7 @@ async def portal_buy_fixed_plan(
     cust = await _get_portal_customer(request)
     if not cust:
         return RedirectResponse(url="/portal/login", status_code=303)
-    if mode not in ("new", "renew_now", "next_plan"):
+    if mode not in ("new", "renew_now"):
         mode = "new"
 
     factory = get_session_factory()
@@ -447,7 +447,7 @@ async def portal_buy_custom_plan(
     cust = await _get_portal_customer(request)
     if not cust:
         return RedirectResponse(url="/portal/login", status_code=303)
-    if mode not in ("new", "renew_now", "next_plan"):
+    if mode not in ("new", "renew_now"):
         mode = "new"
 
     factory = get_session_factory()

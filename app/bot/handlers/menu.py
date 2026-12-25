@@ -119,14 +119,6 @@ def _format_service_card(username: str, user_data: dict | None) -> str:
     limit = user_data.get("data_limit") or 0
     rem = max(0, limit - used) if limit > 0 else None
 
-    np = user_data.get("next_plan")
-    if isinstance(np, dict) and np:
-        np_gb = format_bytes_gb(np.get("data_limit"))
-        np_days = int(np.get("expire") or 0) // 86400
-        np_line = f"⏭ پلن بعدی رزرو شده: <b>{np_gb} / {np_days} روز</b> ✅"
-    else:
-        np_line = "⏭ پلن بعدی رزرو شده: ندارد"
-
     return (
         f"🔋 <b>سرویس: <code>{username}</code></b>\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
@@ -134,8 +126,7 @@ def _format_service_card(username: str, user_data: dict | None) -> str:
         f"📊 مصرف‌شده: {format_bytes_gb(used)}\n"
         f"📦 حجم کل: {format_bytes_gb(limit)}\n"
         f"⏳ حجم باقی‌مانده: {format_bytes_gb(rem) if rem is not None else 'نامحدود'}\n"
-        f"📅 تاریخ انقضا: <b>{ts_to_jalali_str(user_data.get('expire'))}</b>\n"
-        f"{np_line}"
+        f"📅 تاریخ انقضا: <b>{ts_to_jalali_str(user_data.get('expire'))}</b>"
     )
 
 
