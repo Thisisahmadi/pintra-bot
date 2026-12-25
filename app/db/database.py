@@ -36,6 +36,9 @@ DEFAULT_SETTINGS: Dict[str, str] = {
     "backup_enabled": "true",
     "backup_hour": "3",
     "backup_minute": "0",
+    "alerts_enabled": "true",
+    "alert_traffic_mb_thresholds": "1024,500,300",
+    "alert_days_thresholds": "3,1",
 }
 
 

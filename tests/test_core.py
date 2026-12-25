@@ -344,3 +344,70 @@ async def test_novinopay_callback_and_admin_auth(isolated_env: Path):
         assert r_tree.status_code == 200
         assert "09127770001" in r_tree.text
         assert "09127770002" in r_tree.text
+        # Security headers present
+        assert r_tree.headers.get("x-frame-options") == "DENY"
+        assert r_tree.headers.get("x-content-type-options") == "nosniff"
+        assert r_tree.headers.get("x-robots-tag") == "noindex, nofollow"
+
+
+async def test_low_traffic_thresholds_1gb_500mb_300mb(isolated_env: Path):
+    factory = get_session_factory()
+    bot = FakeBot()
+    limit_10gb = 10 * (1024 ** 3)
+
+    async with factory() as session:
+        c = Customer(
+            telegram_id=777001,
+            full_name="تست هشدار حجم",
+            mobile="09123334455",
+            is_approved=True,
+            referral_code=generate_referral_code(),
+        )
+        session.add(c)
+        await session.flush()
+        session.add(VpnAccount(customer_id=c.id, pasarguard_username="user_low_1"))
+        await session.commit()
+
+        # 1. 900 MB remaining -> triggers 1 GB (1024 MB) alert once
+        pg = FakePasarGuardClient(
+            users={
+                "user_low_1": {
+                    "username": "user_low_1",
+                    "status": "active",
+                    "expire": 1900000000,
+                    "data_limit": limit_10gb,
+                    "used_traffic": limit_10gb - (900 * 1024 * 1024),
+                    "next_plan": None,
+                }
+            }
+        )
+        assert await check_all_accounts_for_next_plan(session, pg, bot=bot) == 1
+        assert "1 گیگابایت" in bot.sent[-1][1]
+        # Repeat at 850 MB -> should NOT duplicate 1 GB alert
+        pg.users["user_low_1"]["used_traffic"] = limit_10gb - (850 * 1024 * 1024)
+        assert await check_all_accounts_for_next_plan(session, pg, bot=bot) == 0
+
+        # 2. 450 MB remaining -> triggers 500 MB alert
+        pg.users["user_low_1"]["used_traffic"] = limit_10gb - (450 * 1024 * 1024)
+        assert await check_all_accounts_for_next_plan(session, pg, bot=bot) == 1
+        assert "500 مگابایت" in bot.sent[-1][1]
+
+        # 3. 250 MB remaining -> triggers 300 MB alert
+        pg.users["user_low_1"]["used_traffic"] = limit_10gb - (250 * 1024 * 1024)
+        assert await check_all_accounts_for_next_plan(session, pg, bot=bot) == 1
+        assert "300 مگابایت" in bot.sent[-1][1]
+
+
+async def test_webhook_secret_protection(isolated_env: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("WEBHOOK_SECRET", "top-secret-wh")
+    reset_settings_cache()
+    app = create_app(start_background=False)
+    with TestClient(app) as client:
+        assert client.post("/webhook/pasarguard", json={"username": "x"}).status_code == 403
+        r_ok = client.post(
+            "/webhook/pasarguard",
+            json={"username": "x"},
+            headers={"X-Webhook-Secret": "top-secret-wh"},
+        )
+        assert r_ok.status_code == 200
+

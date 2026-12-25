@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hmac
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
@@ -8,6 +9,8 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import select
+
+from app.config import get_settings
 
 from app.db.database import get_session_factory, get_setting
 from app.db.models import Invoice, Order
@@ -173,6 +176,16 @@ async def novinopay_callback(request: Request):
 
 @router.post("/webhook/pasarguard")
 async def pasarguard_webhook(request: Request):
+    secret = get_settings().webhook_secret.strip()
+    if secret:
+        provided = (
+            request.headers.get("x-webhook-secret")
+            or request.query_params.get("secret")
+            or ""
+        ).strip()
+        if not hmac.compare_digest(provided, secret):
+            return JSONResponse({"ok": False, "error": "unauthorized"}, status_code=403)
+
     try:
         payload = await request.json()
     except Exception:

@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     admin_password: str = Field(default="", alias="ADMIN_PASSWORD")
     admin_password_hash: str = Field(default="", alias="ADMIN_PASSWORD_HASH")
     session_secret: str = Field(default="dev-secret-change-me", alias="SESSION_SECRET")
+    webhook_secret: str = Field(default="", alias="WEBHOOK_SECRET")
 
     # Database
     database_url: str = Field(default="sqlite+aiosqlite:///./data/pintra.db", alias="DATABASE_URL")

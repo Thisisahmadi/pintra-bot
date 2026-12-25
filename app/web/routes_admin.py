@@ -81,6 +81,20 @@ def build_admin_router(prefix: str = "/admin") -> APIRouter:
 
         clear_failed_logins(ip)
         token = create_session_token(username.strip())
+        # Notify admin on Telegram about panel login
+        bot = getattr(request.app.state, "bot", None)
+        if bot:
+            for admin_id in get_settings().admin_ids:
+                try:
+                    await bot.send_message(
+                        admin_id,
+                        f"🔐 <b>ورود موفق به پنل ادمین پینترا</b>\n"
+                        f"👤 کاربر: <code>{username.strip()}</code>\n"
+                        f"🌐 IP: <code>{ip}</code>",
+                        parse_mode="HTML",
+                    )
+                except Exception:
+                    pass
         resp = RedirectResponse(url=f"{prefix}", status_code=303)
         resp.set_cookie(
             key=SESSION_COOKIE_NAME,
@@ -606,6 +620,9 @@ def build_admin_router(prefix: str = "/admin") -> APIRouter:
         backup_enabled: Optional[str] = Form(None),
         backup_hour: str = Form("3"),
         backup_minute: str = Form("0"),
+        alerts_enabled: Optional[str] = Form(None),
+        alert_traffic_mb_thresholds: str = Form("1024,500,300"),
+        alert_days_thresholds: str = Form("3,1"),
     ):
         redir = require_admin_redirect(request)
         if redir:
@@ -626,6 +643,9 @@ def build_admin_router(prefix: str = "/admin") -> APIRouter:
                 "backup_enabled": "true" if backup_enabled == "on" else "false",
                 "backup_hour": backup_hour.strip(),
                 "backup_minute": backup_minute.strip(),
+                "alerts_enabled": "true" if alerts_enabled == "on" else "false",
+                "alert_traffic_mb_thresholds": alert_traffic_mb_thresholds.strip(),
+                "alert_days_thresholds": alert_days_thresholds.strip(),
             }
             for k, v in updates.items():
                 await set_setting(session, k, v)

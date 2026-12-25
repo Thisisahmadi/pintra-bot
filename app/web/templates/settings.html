@@ -57,6 +57,22 @@
     </div>
 
     <hr style="border:none;border-top:1px solid var(--border);margin:18px 0;">
+    <h2>🔔 هشدارهای خودکار حجم و زمان باقی‌مانده</h2>
+    <div class="field">
+      <label><input type="checkbox" name="alerts_enabled" style="width:auto;" {% if cfg.alerts_enabled == 'true' %}checked{% endif %}> ارسال خودکار هشدار کاهش حجم و نزدیک شدن به انقضا</label>
+    </div>
+    <div class="grid grid-2">
+      <div class="field">
+        <label>آستانه هشدار حجم به مگابایت (با کاما — مثلاً 1024,500,300)</label>
+        <input type="text" name="alert_traffic_mb_thresholds" value="{{ cfg.alert_traffic_mb_thresholds }}" placeholder="1024,500,300">
+      </div>
+      <div class="field">
+        <label>آستانه هشدار زمان به روز (با کاما — مثلاً 3,1)</label>
+        <input type="text" name="alert_days_thresholds" value="{{ cfg.alert_days_thresholds }}" placeholder="3,1">
+      </div>
+    </div>
+
+    <hr style="border:none;border-top:1px solid var(--border);margin:18px 0;">
     <h2>💾 زمان‌بندی بکاپ شبانه به تلگرام</h2>
     <div class="field">
       <label><input type="checkbox" name="backup_enabled" style="width:auto;" {% if cfg.backup_enabled == 'true' %}checked{% endif %}> ارسال خودکار بکاپ شبانه به تلگرام</label>

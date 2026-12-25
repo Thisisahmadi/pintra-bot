@@ -97,7 +97,19 @@ def create_app(start_background: bool = True) -> FastAPI:
                 await app.state.bot.session.close()
             await dispose_engine()
 
-    app = FastAPI(title="Pintra Bot Admin & Gateway", docs_url=None, redoc_url=None, lifespan=lifespan)
+    app = FastAPI(title="Pintra Bot Admin & Gateway", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+
+    @app.middleware("http")
+    async def security_headers_middleware(request, call_next):
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["X-Robots-Tag"] = "noindex, nofollow"
+        if settings.cookie_secure:
+            response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+        return response
+
     app.include_router(payment_router)
     app.include_router(build_admin_router(prefix=settings.normalized_admin_path))
     return app
