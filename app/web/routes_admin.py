@@ -180,37 +180,55 @@ def build_admin_router(prefix: str = "/admin") -> APIRouter:
             ).scalars().all()
             custom_cfg = await session.get(CustomPlanConfig, 1)
 
+        pg = getattr(request.app.state, "pg_client", None) or PasarGuardClient()
+        pg_groups = await pg.get_groups()
+        pg_templates = await pg.get_user_templates()
+        custom_selected_groups = set(
+            PasarGuardClient.parse_group_ids(custom_cfg.default_group_ids if custom_cfg else "")
+        )
+
         return templates.TemplateResponse(
             request,
             "plans.html",
-            _ctx(request, "plans", plans=plans, custom_cfg=custom_cfg),
+            _ctx(
+                request,
+                "plans",
+                plans=plans,
+                custom_cfg=custom_cfg,
+                pg_groups=pg_groups,
+                pg_templates=pg_templates,
+                custom_selected_groups=custom_selected_groups,
+            ),
         )
 
     @router.post("/plans/create")
-    async def create_plan(
-        request: Request,
-        title: str = Form(...),
-        data_limit_gb: int = Form(30),
-        duration_days: int = Form(30),
-        price_tomans: int = Form(100000),
-        pasarguard_group_ids: str = Form(""),
-        pasarguard_template_id: str = Form(""),
-        sort_order: int = Form(0),
-    ):
+    async def create_plan(request: Request):
         redir = require_admin_redirect(request)
         if redir:
             return redir
 
-        tpl_id = int(pasarguard_template_id) if pasarguard_template_id.strip().isdigit() else None
+        form = await request.form()
+        title = str(form.get("title") or "").strip()
+        data_limit_gb = int(form.get("data_limit_gb") or 30)
+        duration_days = int(form.get("duration_days") or 30)
+        price_tomans = int(form.get("price_tomans") or 100000)
+        sort_order = int(form.get("sort_order") or 0)
+        tpl_raw = str(form.get("pasarguard_template_id") or "").strip()
+        tpl_id = int(tpl_raw) if tpl_raw.isdigit() else None
+
+        checked_groups = [str(g).strip() for g in form.getlist("group_ids") if str(g).strip().isdigit()]
+        manual_groups = str(form.get("pasarguard_group_ids") or "").strip()
+        group_ids_str = ",".join(checked_groups) if checked_groups else manual_groups
+
         factory = get_session_factory()
         async with factory() as session:
             session.add(
                 Plan(
-                    title=title.strip(),
+                    title=title,
                     data_limit_gb=data_limit_gb,
                     duration_days=duration_days,
                     price_tomans=price_tomans,
-                    pasarguard_group_ids=pasarguard_group_ids.strip(),
+                    pasarguard_group_ids=group_ids_str,
                     pasarguard_template_id=tpl_id,
                     sort_order=sort_order,
                     is_active=True,
@@ -218,6 +236,28 @@ def build_admin_router(prefix: str = "/admin") -> APIRouter:
             )
             await session.commit()
         return RedirectResponse(url=f"{prefix}/plans?msg=پلن+جدید+اضافه+شد", status_code=303)
+
+    @router.post("/plans/{plan_id}/edit")
+    async def edit_plan(request: Request, plan_id: int):
+        redir = require_admin_redirect(request)
+        if redir:
+            return redir
+        form = await request.form()
+        checked_groups = [str(g).strip() for g in form.getlist("group_ids") if str(g).strip().isdigit()]
+        manual_groups = str(form.get("pasarguard_group_ids") or "").strip()
+        group_ids_str = ",".join(checked_groups) if checked_groups else manual_groups
+
+        factory = get_session_factory()
+        async with factory() as session:
+            p = await session.get(Plan, plan_id)
+            if p:
+                p.title = str(form.get("title") or p.title).strip()
+                p.data_limit_gb = int(form.get("data_limit_gb") or p.data_limit_gb)
+                p.duration_days = int(form.get("duration_days") or p.duration_days)
+                p.price_tomans = int(form.get("price_tomans") or p.price_tomans)
+                p.pasarguard_group_ids = group_ids_str
+                await session.commit()
+        return RedirectResponse(url=f"{prefix}/plans?msg=پلن+ویرایش+شد", status_code=303)
 
     @router.post("/plans/{plan_id}/toggle")
     async def toggle_plan(request: Request, plan_id: int):
@@ -246,38 +286,32 @@ def build_admin_router(prefix: str = "/admin") -> APIRouter:
         return RedirectResponse(url=f"{prefix}/plans?msg=پلن+حذف+شد", status_code=303)
 
     @router.post("/plans/custom")
-    async def update_custom_plan(
-        request: Request,
-        enabled: Optional[str] = Form(None),
-        price_per_gb: int = Form(15000),
-        price_per_day: int = Form(3000),
-        base_price: int = Form(0),
-        min_gb: int = Form(5),
-        max_gb: int = Form(500),
-        min_days: int = Form(7),
-        max_days: int = Form(365),
-        default_group_ids: str = Form(""),
-    ):
+    async def update_custom_plan(request: Request):
         redir = require_admin_redirect(request)
         if redir:
             return redir
+        form = await request.form()
+        checked_groups = [str(g).strip() for g in form.getlist("group_ids") if str(g).strip().isdigit()]
+        manual_groups = str(form.get("default_group_ids") or "").strip()
+        group_ids_str = ",".join(checked_groups) if checked_groups else manual_groups
+
         factory = get_session_factory()
         async with factory() as session:
             cfg = await session.get(CustomPlanConfig, 1)
             if cfg is None:
                 cfg = CustomPlanConfig(id=1)
                 session.add(cfg)
-            cfg.enabled = enabled == "on"
-            cfg.price_per_gb = max(0, price_per_gb)
-            cfg.price_per_day = max(0, price_per_day)
-            cfg.base_price = max(0, base_price)
-            cfg.min_gb = max(1, min_gb)
-            cfg.max_gb = max(cfg.min_gb, max_gb)
-            cfg.min_days = max(1, min_days)
-            cfg.max_days = max(cfg.min_days, max_days)
-            cfg.default_group_ids = default_group_ids.strip()
+            cfg.enabled = form.get("enabled") == "on"
+            cfg.price_per_gb = max(0, int(form.get("price_per_gb") or 15000))
+            cfg.price_per_day = max(0, int(form.get("price_per_day") or 3000))
+            cfg.base_price = max(0, int(form.get("base_price") or 0))
+            cfg.min_gb = max(1, int(form.get("min_gb") or 5))
+            cfg.max_gb = max(cfg.min_gb, int(form.get("max_gb") or 500))
+            cfg.min_days = max(1, int(form.get("min_days") or 7))
+            cfg.max_days = max(cfg.min_days, int(form.get("max_days") or 365))
+            cfg.default_group_ids = group_ids_str
             await session.commit()
-        return RedirectResponse(url=f"{prefix}/plans?msg=تعرفه+پلن+دلخواه+ذخیره+شد", status_code=303)
+        return RedirectResponse(url=f"{prefix}/plans?msg=تعرفه+و+گروه‌های+پلن+دلخواه+ذخیره+شد", status_code=303)
 
     @router.post("/plans/import-pasarguard")
     async def import_pasarguard_templates(request: Request):
@@ -598,54 +632,53 @@ def build_admin_router(prefix: str = "/admin") -> APIRouter:
         factory = get_session_factory()
         async with factory() as session:
             cfg = await get_all_settings(session)
+        pg = getattr(request.app.state, "pg_client", None) or PasarGuardClient()
+        pg_groups = await pg.get_groups()
+        free_test_selected_groups = set(
+            PasarGuardClient.parse_group_ids(cfg.get("free_test_group_ids", ""))
+        )
         return templates.TemplateResponse(
             request,
             "settings.html",
-            _ctx(request, "settings", cfg=cfg, env=get_settings()),
+            _ctx(
+                request,
+                "settings",
+                cfg=cfg,
+                env=get_settings(),
+                pg_groups=pg_groups,
+                free_test_selected_groups=free_test_selected_groups,
+            ),
         )
 
     @router.post("/settings")
-    async def save_settings(
-        request: Request,
-        brand_name: str = Form("پینترا نت (Pintra)"),
-        welcome_text: str = Form(""),
-        support_text: str = Form(""),
-        guide_text: str = Form(""),
-        invite_only_enabled: Optional[str] = Form(None),
-        referral_reward_tomans: str = Form("20000"),
-        free_test_enabled: Optional[str] = Form(None),
-        free_test_gb: str = Form("1"),
-        free_test_hours: str = Form("24"),
-        free_test_group_ids: str = Form(""),
-        backup_enabled: Optional[str] = Form(None),
-        backup_hour: str = Form("3"),
-        backup_minute: str = Form("0"),
-        alerts_enabled: Optional[str] = Form(None),
-        alert_traffic_mb_thresholds: str = Form("1024,500,300"),
-        alert_days_thresholds: str = Form("3,1"),
-    ):
+    async def save_settings(request: Request):
         redir = require_admin_redirect(request)
         if redir:
             return redir
+        form = await request.form()
+        checked_ft = [str(g).strip() for g in form.getlist("free_test_group_ids_cb") if str(g).strip().isdigit()]
+        manual_ft = str(form.get("free_test_group_ids") or "").strip()
+        ft_groups_str = ",".join(checked_ft) if checked_ft else manual_ft
+
         factory = get_session_factory()
         async with factory() as session:
             updates = {
-                "brand_name": brand_name.strip(),
-                "welcome_text": welcome_text.strip(),
-                "support_text": support_text.strip(),
-                "guide_text": guide_text.strip(),
-                "invite_only_enabled": "true" if invite_only_enabled == "on" else "false",
-                "referral_reward_tomans": referral_reward_tomans.strip(),
-                "free_test_enabled": "true" if free_test_enabled == "on" else "false",
-                "free_test_gb": free_test_gb.strip(),
-                "free_test_hours": free_test_hours.strip(),
-                "free_test_group_ids": free_test_group_ids.strip(),
-                "backup_enabled": "true" if backup_enabled == "on" else "false",
-                "backup_hour": backup_hour.strip(),
-                "backup_minute": backup_minute.strip(),
-                "alerts_enabled": "true" if alerts_enabled == "on" else "false",
-                "alert_traffic_mb_thresholds": alert_traffic_mb_thresholds.strip(),
-                "alert_days_thresholds": alert_days_thresholds.strip(),
+                "brand_name": str(form.get("brand_name") or "پینترا نت (Pintra)").strip(),
+                "welcome_text": str(form.get("welcome_text") or "").strip(),
+                "support_text": str(form.get("support_text") or "").strip(),
+                "guide_text": str(form.get("guide_text") or "").strip(),
+                "invite_only_enabled": "true" if form.get("invite_only_enabled") == "on" else "false",
+                "referral_reward_tomans": str(form.get("referral_reward_tomans") or "20000").strip(),
+                "free_test_enabled": "true" if form.get("free_test_enabled") == "on" else "false",
+                "free_test_gb": str(form.get("free_test_gb") or "1").strip(),
+                "free_test_hours": str(form.get("free_test_hours") or "24").strip(),
+                "free_test_group_ids": ft_groups_str,
+                "backup_enabled": "true" if form.get("backup_enabled") == "on" else "false",
+                "backup_hour": str(form.get("backup_hour") or "3").strip(),
+                "backup_minute": str(form.get("backup_minute") or "0").strip(),
+                "alerts_enabled": "true" if form.get("alerts_enabled") == "on" else "false",
+                "alert_traffic_mb_thresholds": str(form.get("alert_traffic_mb_thresholds") or "1024,500,300").strip(),
+                "alert_days_thresholds": str(form.get("alert_days_thresholds") or "3,1").strip(),
             }
             for k, v in updates.items():
                 await set_setting(session, k, v)

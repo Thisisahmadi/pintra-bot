@@ -116,29 +116,38 @@ class PasarGuardClient:
             params["search"] = search
         return await self._request("GET", "/api/users", params=params)
 
+    @staticmethod
+    def _extract_list(res: Any, keys: tuple[str, ...]) -> List[Dict[str, Any]]:
+        if isinstance(res, list):
+            return [x for x in res if isinstance(x, dict)]
+        if isinstance(res, dict):
+            for k in keys:
+                val = res.get(k)
+                if isinstance(val, list):
+                    return [x for x in val if isinstance(x, dict)]
+        return []
+
     async def get_user_templates(self) -> List[Dict[str, Any]]:
-        try:
-            res = await self._request("GET", "/api/user_templates")
-            if isinstance(res, list):
-                return res
-            if isinstance(res, dict) and "templates" in res:
-                return res["templates"]
-            return []
-        except Exception as exc:
-            logger.warning("Could not fetch user templates: %s", exc)
-            return []
+        for path in ("/api/user_templates", "/api/user_templates/simple"):
+            try:
+                res = await self._request("GET", path)
+                items = self._extract_list(res, ("templates", "user_templates", "items", "data"))
+                if items:
+                    return items
+            except Exception as exc:
+                logger.warning("Could not fetch %s: %s", path, exc)
+        return []
 
     async def get_groups(self) -> List[Dict[str, Any]]:
-        try:
-            res = await self._request("GET", "/api/groups")
-            if isinstance(res, list):
-                return res
-            if isinstance(res, dict) and "groups" in res:
-                return res["groups"]
-            return []
-        except Exception as exc:
-            logger.warning("Could not fetch groups: %s", exc)
-            return []
+        for path in ("/api/groups", "/api/groups/simple"):
+            try:
+                res = await self._request("GET", path)
+                items = self._extract_list(res, ("groups", "items", "data"))
+                if items:
+                    return items
+            except Exception as exc:
+                logger.warning("Could not fetch %s: %s", path, exc)
+        return []
 
     @staticmethod
     def parse_group_ids(raw: str) -> List[int]:

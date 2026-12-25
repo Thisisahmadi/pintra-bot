@@ -2,10 +2,40 @@
 {% block title %}پلن‌ها و تعرفه دلخواه — پینترا بات{% endblock %}
 {% block content %}
 <div class="topbar">
-  <h1>📦 مدیریت پلن‌ها و تعرفه دلخواه</h1>
+  <h1>📦 مدیریت پلن‌ها، گروه‌ها و تعرفه دلخواه</h1>
   <form method="post" action="{{ admin_path }}/plans/import-pasarguard">
-    <button class="btn btn-ok" type="submit">⬇️ ایمپورت قالب‌ها از پاسارگارد</button>
+    <button class="btn btn-ok" type="submit">⬇️ ایمپورت قالب‌ها از پاسارگارد ({{ pg_templates|length }})</button>
   </form>
+</div>
+
+<div class="card">
+  <h2>🔌 اطلاعات زنده از پنل پاسارگارد (گروه‌ها و تمپلیت‌ها)</h2>
+  <div class="grid grid-2">
+    <div>
+      <div style="font-size:13px;color:var(--muted);margin-bottom:6px;">گروه‌های موجود در پاسارگارد:</div>
+      {% if pg_groups %}
+        <div class="row-inline">
+          {% for g in pg_groups %}
+            <span class="badge b-info">#{{ g.id }} — {{ g.name }}</span>
+          {% endfor %}
+        </div>
+      {% else %}
+        <span style="color:#fca5a5;font-size:13px;">گروهی دریافت نشد (اتصال یا دسترسی ادمین پاسارگارد را چک کنید).</span>
+      {% endif %}
+    </div>
+    <div>
+      <div style="font-size:13px;color:var(--muted);margin-bottom:6px;">تمپلیت‌های موجود در پاسارگارد:</div>
+      {% if pg_templates %}
+        <div class="row-inline">
+          {% for t in pg_templates %}
+            <span class="badge b-ok">#{{ t.id }} — {{ t.name }}</span>
+          {% endfor %}
+        </div>
+      {% else %}
+        <span style="color:var(--muted);font-size:13px;">تمپلیتی دریافت نشد.</span>
+      {% endif %}
+    </div>
+  </div>
 </div>
 
 <div class="grid grid-2">
@@ -29,10 +59,6 @@
           <input type="number" name="base_price" value="{{ custom_cfg.base_price if custom_cfg else 0 }}">
         </div>
         <div class="field">
-          <label>Group IDs پاسارگارد (با کاما)</label>
-          <input type="text" name="default_group_ids" value="{{ custom_cfg.default_group_ids if custom_cfg else '' }}" placeholder="مثلاً 1,2">
-        </div>
-        <div class="field">
           <label>حداقل گیگ</label>
           <input type="number" name="min_gb" value="{{ custom_cfg.min_gb if custom_cfg else 5 }}">
         </div>
@@ -49,7 +75,24 @@
           <input type="number" name="max_days" value="{{ custom_cfg.max_days if custom_cfg else 365 }}">
         </div>
       </div>
-      <button class="btn" type="submit">💾 ذخیره تعرفه پلن دلخواه</button>
+
+      <div class="field">
+        <label>گروه‌های پاسارگارد برای پلن دلخواه (کاربران پلن دلخواه در این گروه‌ها ساخته می‌شوند):</label>
+        {% if pg_groups %}
+          <div class="row-inline" style="background:#0f172a;padding:10px;border-radius:8px;border:1px solid var(--border);">
+            {% for g in pg_groups %}
+              <label style="margin:0;color:#e5edf7;cursor:pointer;">
+                <input type="checkbox" name="group_ids" value="{{ g.id }}" style="width:auto;" {% if g.id in custom_selected_groups %}checked{% endif %}>
+                {{ g.name }} <small style="color:var(--muted);">(#{{ g.id }})</small>
+              </label>
+            {% endfor %}
+          </div>
+        {% else %}
+          <input type="text" name="default_group_ids" value="{{ custom_cfg.default_group_ids if custom_cfg else '' }}" placeholder="Group IDs با کاما مثلاً 1,2">
+        {% endif %}
+      </div>
+
+      <button class="btn" type="submit">💾 ذخیره تعرفه و گروه‌های پلن دلخواه</button>
     </form>
   </div>
 
@@ -77,47 +120,71 @@
           <label>ترتیب نمایش</label>
           <input type="number" name="sort_order" value="0">
         </div>
-        <div class="field">
-          <label>Group IDs پاسارگارد (اختیاری)</label>
-          <input type="text" name="pasarguard_group_ids" placeholder="مثلاً 1,2">
-        </div>
-        <div class="field">
-          <label>Template ID پاسارگارد (اختیاری)</label>
-          <input type="text" name="pasarguard_template_id" placeholder="مثلاً 3">
-        </div>
       </div>
+
+      <div class="field">
+        <label>اتصال به تمپلیت پاسارگارد (اختیاری)</label>
+        <select name="pasarguard_template_id">
+          <option value="">— بدون تمپلیت —</option>
+          {% for t in pg_templates %}
+            <option value="{{ t.id }}">#{{ t.id }} — {{ t.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="field">
+        <label>گروه‌های پاسارگارد برای این پلن:</label>
+        {% if pg_groups %}
+          <div class="row-inline" style="background:#0f172a;padding:10px;border-radius:8px;border:1px solid var(--border);">
+            {% for g in pg_groups %}
+              <label style="margin:0;color:#e5edf7;cursor:pointer;">
+                <input type="checkbox" name="group_ids" value="{{ g.id }}" style="width:auto;">
+                {{ g.name }} <small style="color:var(--muted);">(#{{ g.id }})</small>
+              </label>
+            {% endfor %}
+          </div>
+        {% else %}
+          <input type="text" name="pasarguard_group_ids" placeholder="مثلاً 1,2">
+        {% endif %}
+      </div>
+
       <button class="btn" type="submit">➕ افزودن پلن</button>
     </form>
   </div>
 </div>
 
 <div class="card">
-  <h2>📋 لیست پلن‌های ثابت</h2>
+  <h2>📋 لیست پلن‌های ثابت (قابل ویرایش مستقیم قیمت و گروه)</h2>
   <div class="table-wrap">
     <table>
       <thead>
-        <tr><th>عنوان</th><th>حجم</th><th>مدت</th><th>قیمت</th><th>قالب/گروه</th><th>وضعیت</th><th>عملیات</th></tr>
+        <tr><th>عنوان / ویرایش</th><th>حجم (GB)</th><th>مدت (روز)</th><th>قیمت (تومان)</th><th>گروه‌ها (IDs)</th><th>وضعیت</th><th>عملیات</th></tr>
       </thead>
       <tbody>
         {% for p in plans %}
         <tr>
-          <td><b>{{ p.title }}</b></td>
-          <td>{{ 'نامحدود' if p.data_limit_gb <= 0 else p.data_limit_gb ~ ' گیگ' }}</td>
-          <td>{{ p.duration_days }} روز</td>
-          <td>{{ format_tomans(p.price_tomans) }}</td>
-          <td><span class="ltr">tpl:{{ p.pasarguard_template_id or '-' }} | grp:{{ p.pasarguard_group_ids or '-' }}</span></td>
-          <td>{% if p.is_active %}<span class="badge b-ok">فعال</span>{% else %}<span class="badge b-warn">غیرفعال</span>{% endif %}</td>
-          <td class="row-inline">
-            <form method="post" action="{{ admin_path }}/plans/{{ p.id }}/toggle">
-              <button class="btn btn-sm btn-ghost" type="submit">{{ 'غیرفعال' if p.is_active else 'فعال' }}</button>
-            </form>
-            <form method="post" action="{{ admin_path }}/plans/{{ p.id }}/delete" onsubmit="return confirm('حذف شود؟')">
-              <button class="btn btn-sm btn-danger" type="submit">حذف</button>
-            </form>
-          </td>
+          <form method="post" action="{{ admin_path }}/plans/{{ p.id }}/edit">
+            <td><input type="text" name="title" value="{{ p.title }}" style="min-width:140px;"></td>
+            <td><input type="number" name="data_limit_gb" value="{{ p.data_limit_gb }}" style="width:75px;"></td>
+            <td><input type="number" name="duration_days" value="{{ p.duration_days }}" style="width:75px;"></td>
+            <td><input type="number" name="price_tomans" value="{{ p.price_tomans }}" style="width:110px;"></td>
+            <td>
+              <input type="text" name="pasarguard_group_ids" value="{{ p.pasarguard_group_ids }}" placeholder="مثلاً 1,2" style="width:95px;">
+            </td>
+            <td>{% if p.is_active %}<span class="badge b-ok">فعال</span>{% else %}<span class="badge b-warn">غیرفعال</span>{% endif %}</td>
+            <td class="row-inline">
+              <button class="btn btn-sm" type="submit">💾</button>
+          </form>
+              <form method="post" action="{{ admin_path }}/plans/{{ p.id }}/toggle">
+                <button class="btn btn-sm btn-ghost" type="submit">{{ 'غیرفعال' if p.is_active else 'فعال' }}</button>
+              </form>
+              <form method="post" action="{{ admin_path }}/plans/{{ p.id }}/delete" onsubmit="return confirm('حذف شود؟')">
+                <button class="btn btn-sm btn-danger" type="submit">حذف</button>
+              </form>
+            </td>
         </tr>
         {% else %}
-        <tr><td colspan="7" style="color:var(--muted);">هنوز پلنی تعریف نشده است.</td></tr>
+        <tr><td colspan="7" style="color:var(--muted);">هنوز پلنی تعریف نشده است. می‌توانید روی «⬇️ ایمپورت قالب‌ها از پاسارگارد» بزنید یا پلن جدید بسازید.</td></tr>
         {% endfor %}
       </tbody>
     </table>

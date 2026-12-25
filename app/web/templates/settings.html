@@ -53,7 +53,21 @@
     <div class="grid grid-4">
       <div class="field"><label>حجم تست (گیگ)</label><input type="number" name="free_test_gb" value="{{ cfg.free_test_gb }}"></div>
       <div class="field"><label>مدت تست (ساعت)</label><input type="number" name="free_test_hours" value="{{ cfg.free_test_hours }}"></div>
-      <div class="field"><label>Group IDs تست</label><input type="text" name="free_test_group_ids" value="{{ cfg.free_test_group_ids }}" placeholder="مثلاً 1"></div>
+    </div>
+    <div class="field">
+      <label>گروه‌های پاسارگارد برای تست رایگان:</label>
+      {% if pg_groups %}
+        <div class="row-inline" style="background:#0f172a;padding:10px;border-radius:8px;border:1px solid var(--border);">
+          {% for g in pg_groups %}
+            <label style="margin:0;color:#e5edf7;cursor:pointer;">
+              <input type="checkbox" name="free_test_group_ids_cb" value="{{ g.id }}" style="width:auto;" {% if g.id in free_test_selected_groups %}checked{% endif %}>
+              {{ g.name }} <small style="color:var(--muted);">(#{{ g.id }})</small>
+            </label>
+          {% endfor %}
+        </div>
+      {% else %}
+        <input type="text" name="free_test_group_ids" value="{{ cfg.free_test_group_ids }}" placeholder="مثلاً 1">
+      {% endif %}
     </div>
 
     <hr style="border:none;border-top:1px solid var(--border);margin:18px 0;">

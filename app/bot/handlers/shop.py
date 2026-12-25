@@ -135,6 +135,7 @@ async def cb_buy_fixed_plan(cb: CallbackQuery) -> None:
     text += (
         f"💳 مبلغ قابل پرداخت: <b>{format_tomans(order.payable_tomans)}</b>\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"⚠️ <b>توجه مهم:</b> لطفاً پیش از ورود به درگاه پرداخت، <b>فیلترشکن (VPN) خود را خاموش کنید</b>.\n"
         f"پس از پرداخت موفق، سرویس بلافاصله فعال و فاکتور نهایی برایتان ارسال می‌شود."
     )
     await cb.message.answer(
@@ -326,6 +327,7 @@ async def cb_confirm_custom(cb: CallbackQuery, state: FSMContext) -> None:
     await cb.message.answer(
         f"🧾 <b>پیش‌فاکتور پلن دلخواه ({invoice.invoice_code})</b>\n"
         f"💳 مبلغ قابل پرداخت: <b>{format_tomans(order.payable_tomans)}</b>\n\n"
+        f"⚠️ <b>توجه مهم:</b> لطفاً پیش از ورود به درگاه پرداخت، <b>فیلترشکن (VPN) خود را خاموش کنید</b>.\n\n"
         f"برای پرداخت آنلاین روی دکمه زیر بزنید:",
         parse_mode="HTML",
         reply_markup=payment_link_keyboard(req_res.payment_url, invoice.invoice_code),
