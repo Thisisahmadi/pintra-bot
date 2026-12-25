@@ -9,7 +9,9 @@ from sqlalchemy import select
 
 from app.bot.handlers.onboarding import ensure_approved_or_start_onboarding, get_customer_by_tg
 from app.bot.keyboards import (
+    BTN_BUY,
     BTN_PLANS,
+    BTN_RENEW,
     cancel_keyboard,
     main_menu_keyboard,
     payment_link_keyboard,
@@ -17,7 +19,7 @@ from app.bot.keyboards import (
 )
 from app.bot.states import CustomPlanStates
 from app.db.database import get_session_factory
-from app.db.models import CustomPlanConfig, Customer, Plan
+from app.db.models import CustomPlanConfig, Customer, Plan, VpnAccount
 from app.services.orders import create_order_and_payment, fulfill_paid_order, order_type_label
 from app.services.pricing import CustomPlanValidationError, calculate_custom_plan_price
 from app.utils import format_tomans, normalize_digits
@@ -54,12 +56,62 @@ async def _send_plans_menu(target_msg: Message, mode: str = "new", target_userna
     )
 
 
-@router.message(F.text == BTN_PLANS)
+@router.message(F.text.in_({BTN_BUY, BTN_PLANS}))
 async def show_plans(message: Message, state: FSMContext) -> None:
     customer = await ensure_approved_or_start_onboarding(message, state)
     if not customer:
         return
     await _send_plans_menu(message, mode="new", target_username="")
+
+
+@router.message(F.text == BTN_RENEW)
+async def show_renew_picker(message: Message, state: FSMContext) -> None:
+    customer = await ensure_approved_or_start_onboarding(message, state)
+    if not customer:
+        return
+
+    factory = get_session_factory()
+    async with factory() as session:
+        accounts = (
+            await session.execute(
+                select(VpnAccount)
+                .where(VpnAccount.customer_id == customer.id)
+                .order_by(VpnAccount.id.desc())
+            )
+        ).scalars().all()
+
+    if not accounts:
+        kb = InlineKeyboardMarkup(
+            inline_keyboard=[
+                [InlineKeyboardButton(text="🔗 اتصال سرویس فعلی من", callback_data="link_account")]
+            ]
+        )
+        await message.answer(
+            "⚡ هنوز سرویسی برای تمدید به حساب شما متصل نیست.\n"
+            "برای خرید سرویس جدید روی «🛒 خرید سرویس» بزنید یا سرویس فعلی خود را متصل کنید:",
+            reply_markup=kb,
+        )
+        return
+
+    rows = []
+    for acc in accounts:
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text=f"♻️ تمدید فوری {acc.pasarguard_username}",
+                    callback_data=f"svc_renew:{acc.pasarguard_username}",
+                ),
+                InlineKeyboardButton(
+                    text=f"⏭ پلن بعدی {acc.pasarguard_username}",
+                    callback_data=f"svc_next:{acc.pasarguard_username}",
+                ),
+            ]
+        )
+    await message.answer(
+        "⚡ <b>تمدید یا رزرو پلن بعدی سرویس</b>\n\nسرویس و نوع تمدید مورد نظر خود را انتخاب کنید:",
+        parse_mode="HTML",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+    )
 
 
 @router.callback_query(F.data.startswith("svc_renew:"))

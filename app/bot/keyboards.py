@@ -12,30 +12,51 @@ from aiogram.types import (
 from app.db.models import Plan
 from app.utils import format_tomans
 
-# Main ReplyKeyboard labels (matching the user's reference layout)
-BTN_ACCOUNT = "👤 حساب کاربری"
+# Main ReplyKeyboard labels (clean pro layout)
+BTN_BUY = "🛒 خرید سرویس"
+BTN_RENEW = "⚡ تمدید سرویس"
 BTN_SERVICES = "🔋 سرویس‌ها"
 BTN_PLANS = "📣 تعرفه‌ها"
-BTN_FREE_CREDIT = "🎁 اعتبار رایگان"
-BTN_SUPPORT = "💬 پشتیبانی"
+BTN_HISTORY = "🧾 تاریخچه و فاکتور"
+BTN_ACCOUNT = "👤 حساب کاربری"
+BTN_FREE_CREDIT = "🔥 زیرمجموعه‌گیری"
+BTN_GUIDE = "🔗 راهنمای اتصال"
 BTN_FREE_TEST = "⌛ تست رایگان"
-BTN_GUIDE = "📚 راهنما"
+BTN_SUPPORT = "💬 پشتیبانی"
 BTN_CANCEL = "❌ انصراف"
 
 
 def main_menu_keyboard() -> ReplyKeyboardMarkup:
     return ReplyKeyboardMarkup(
         keyboard=[
-            [KeyboardButton(text=BTN_SERVICES), KeyboardButton(text=BTN_ACCOUNT)],
+            [KeyboardButton(text=BTN_RENEW), KeyboardButton(text=BTN_BUY)],
             [
-                KeyboardButton(text=BTN_SUPPORT),
-                KeyboardButton(text=BTN_FREE_CREDIT),
+                KeyboardButton(text=BTN_HISTORY),
                 KeyboardButton(text=BTN_PLANS),
+                KeyboardButton(text=BTN_SERVICES),
             ],
-            [KeyboardButton(text=BTN_GUIDE), KeyboardButton(text=BTN_FREE_TEST)],
+            [KeyboardButton(text=BTN_FREE_CREDIT), KeyboardButton(text=BTN_ACCOUNT)],
+            [KeyboardButton(text=BTN_FREE_TEST), KeyboardButton(text=BTN_GUIDE)],
+            [KeyboardButton(text=BTN_SUPPORT)],
         ],
         resize_keyboard=True,
         input_field_placeholder="از منوی زیر انتخاب کنید...",
+    )
+
+
+def guide_platforms_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="📱 Android", callback_data="guide_os:android"),
+                InlineKeyboardButton(text="💻 Windows", callback_data="guide_os:windows"),
+            ],
+            [
+                InlineKeyboardButton(text="🍎 iOS", callback_data="guide_os:ios"),
+                InlineKeyboardButton(text="🖥 Mac", callback_data="guide_os:mac"),
+            ],
+            [InlineKeyboardButton(text="🐧 Linux", callback_data="guide_os:linux")],
+        ]
     )
 
 

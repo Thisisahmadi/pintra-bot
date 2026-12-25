@@ -24,10 +24,12 @@ from app.bot.keyboards import (
     BTN_FREE_CREDIT,
     BTN_FREE_TEST,
     BTN_GUIDE,
+    BTN_HISTORY,
     BTN_SERVICES,
     BTN_SUPPORT,
     account_inline_keyboard,
     cancel_keyboard,
+    guide_platforms_keyboard,
     main_menu_keyboard,
     service_actions_keyboard,
 )
@@ -541,6 +543,53 @@ async def show_support(message: Message, state: FSMContext) -> None:
     await message.answer(text, parse_mode="HTML")
 
 
+@router.message(F.text == BTN_HISTORY)
+async def show_history_button(message: Message, state: FSMContext) -> None:
+    customer = await ensure_approved_or_start_onboarding(message, state)
+    if not customer:
+        return
+    factory = get_session_factory()
+    async with factory() as session:
+        orders = (
+            await session.execute(
+                select(Order)
+                .where(Order.customer_id == customer.id)
+                .order_by(desc(Order.id))
+                .limit(6)
+            )
+        ).scalars().all()
+        if not orders:
+            await message.answer("🧾 تاریخچه سفارش‌ها و فاکتورهای شما خالی است.")
+            return
+        status_icon = {
+            "provisioned": "✅",
+            "paid": "🟢",
+            "pending": "⏳",
+            "provision_failed": "⚠️",
+            "cancelled": "❌",
+        }
+        buttons = []
+        lines = ["🧾 <b>تاریخچه سفارش‌ها و فاکتورهای شما:</b>\n"]
+        for o in orders:
+            inv = (
+                await session.execute(select(Invoice).where(Invoice.order_id == o.id))
+            ).scalar_one_or_none()
+            inv_code = inv.invoice_code if inv else f"ORD-{o.id}"
+            ic = status_icon.get(o.status, "•")
+            lines.append(
+                f"{ic} <code>{inv_code}</code> | {o.plan_title} | {format_tomans(o.total_tomans)} | {to_jalali_str(o.created_at, with_time=False)}"
+            )
+            buttons.append(
+                [InlineKeyboardButton(text=f"{ic} فاکتور {inv_code}", callback_data=f"inv_view:{inv_code}")]
+            )
+        buttons.append([InlineKeyboardButton(text="صفحه بعد ➡️", callback_data="history:1")])
+    await message.answer(
+        "\n".join(lines),
+        parse_mode="HTML",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons),
+    )
+
+
 @router.message(F.text == BTN_GUIDE)
 async def show_guide(message: Message, state: FSMContext) -> None:
     customer = await ensure_approved_or_start_onboarding(message, state)
@@ -549,7 +598,49 @@ async def show_guide(message: Message, state: FSMContext) -> None:
     factory = get_session_factory()
     async with factory() as session:
         text = await get_setting(session, "guide_text")
-    await message.answer(text, parse_mode="HTML")
+    await message.answer(
+        f"{text}\n\n👇 سیستم‌عامل خود را برای راهنمای دقیق‌تر انتخاب کنید:",
+        parse_mode="HTML",
+        reply_markup=guide_platforms_keyboard(),
+    )
+
+
+@router.callback_query(F.data.startswith("guide_os:"))
+async def cb_guide_os(cb: CallbackQuery) -> None:
+    os_name = cb.data.split(":", 1)[1]
+    guides = {
+        "android": (
+            "📱 <b>راهنمای اتصال اندروید (Android)</b>\n\n"
+            "1️⃣ اپلیکیشن <b>v2rayNG</b> یا <b>Hiddify</b> را نصب کنید.\n"
+            "2️⃣ از بخش «🔋 سرویس‌ها» لینک اشتراک را کپی کنید.\n"
+            "3️⃣ در برنامه روی <code>+</code> بزنید و <b>Import from Clipboard</b> را انتخاب کنید.\n"
+            "4️⃣ از منو روی <b>Update Subscription</b> بزنید و متصل شوید."
+        ),
+        "ios": (
+            "🍎 <b>راهنمای اتصال آیفون (iOS)</b>\n\n"
+            "1️⃣ اپلیکیشن <b>Streisand</b> یا <b>V2Box</b> را از App Store نصب کنید.\n"
+            "2️⃣ لینک اشتراک را از بخش «🔋 سرویس‌ها» کپی کنید.\n"
+            "3️⃣ در برنامه روی <code>+</code> بزنید، لینک را وارد و ذخیره کنید و متصل شوید."
+        ),
+        "windows": (
+            "💻 <b>راهنمای اتصال ویندوز (Windows)</b>\n\n"
+            "1️⃣ برنامه <b>Hiddify</b> یا <b>v2rayN</b> را دانلود و اجرا کنید.\n"
+            "2️⃣ لینک اشتراک خود را کپی کرده و در برنامه اضافه (Paste / New Profile) کنید.\n"
+            "3️⃣ سرورها را آپدیت کرده و دکمه Connect را بزنید."
+        ),
+        "mac": (
+            "🖥 <b>راهنمای اتصال مک (macOS)</b>\n\n"
+            "1️⃣ برنامه <b>Hiddify</b> یا <b>V2Box / Streisand</b> را نصب کنید.\n"
+            "2️⃣ لینک اشتراک را از بخش «🔋 سرویس‌ها» کپی و در برنامه وارد کنید و متصل شوید."
+        ),
+        "linux": (
+            "🐧 <b>راهنمای اتصال لینوکس (Linux)</b>\n\n"
+            "1️⃣ برنامه <b>Hiddify</b> یا <b>Nekoray</b> را نصب کنید.\n"
+            "2️⃣ لینک اشتراک را به عنوان Subscription جدید وارد کرده و آپدیت کنید."
+        ),
+    }
+    await cb.message.answer(guides.get(os_name, "راهنما موجود نیست."), parse_mode="HTML")
+    await cb.answer()
 
 
 @router.message(Command("backup"))
