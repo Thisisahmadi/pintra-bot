@@ -22,7 +22,7 @@ from app.db.database import get_session_factory
 from app.db.models import CustomPlanConfig, Customer, Plan, VpnAccount
 from app.services.orders import create_order_and_payment, fulfill_paid_order, order_type_label
 from app.services.pricing import CustomPlanValidationError, calculate_custom_plan_price
-from app.utils import format_tomans, normalize_digits
+from app.utils import format_plan_label_fa, format_tomans, normalize_digits
 
 logger = logging.getLogger(__name__)
 router = Router(name="shop")
@@ -47,8 +47,11 @@ async def _send_plans_menu(target_msg: Message, mode: str = "new", target_userna
 
     header = f"📣 <b>{order_type_label(mode)}</b>\n"
     if target_username:
-        header += f"👤 سرویس هدف: <code>{target_username}</code>\n"
-    header += "\nلطفاً یکی از پلن‌های زیر را انتخاب کنید یا پلن دلخواه خود را بسازید:"
+        header += f"👤 سرویس: <code>{target_username}</code>\n"
+    header += (
+        "✨ <b>تمامی سرویس‌ها بدون محدودیت تعداد کاربر و دستگاه هستند.</b>\n\n"
+        "یکی از پلن‌های زیر را انتخاب کنید یا پلن دلخواه خود را بسازید:"
+    )
     await target_msg.answer(
         header,
         parse_mode="HTML",
@@ -166,12 +169,13 @@ async def cb_buy_fixed_plan(cb: CallbackQuery) -> None:
         await cb.answer()
         return
 
+    plan_label = format_plan_label_fa(plan.data_limit_gb, plan.duration_days)
     text = (
         f"🧾 <b>پیش‌فاکتور صادر شد</b>\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
         f"🔢 شماره فاکتور: <code>{invoice.invoice_code}</code>\n"
-        f"📦 {order_type_label(mode)} — <b>{plan.title}</b>\n"
-        f"📊 حجم: {'نامحدود' if plan.data_limit_gb <= 0 else f'{plan.data_limit_gb} گیگ'} | ⏳ {plan.duration_days} روز\n"
+        f"📦 {order_type_label(mode)} — <b>{plan_label}</b>\n"
+        f"♾️ تعداد کاربر مجاز: <b>بدون محدودیت کاربر</b>\n"
         f"💰 مبلغ کل: {format_tomans(order.total_tomans)}\n"
     )
     if order.wallet_used_tomans > 0:
@@ -288,8 +292,10 @@ async def step_custom_days(message: Message, state: FSMContext) -> None:
     if target_username:
         summary += f"👤 سرویس: <code>{target_username}</code>\n"
     summary += (
-        f"📊 حجم: <b>{bd.gb} گیگابایت</b> ({format_tomans(bd.gb_cost)})\n"
-        f"⏳ مدت: <b>{bd.days} روز</b> ({format_tomans(bd.days_cost)})\n"
+        f"📊 پلن انتخابی: <b>{format_plan_label_fa(bd.gb, bd.days)}</b>\n"
+        f"♾️ تعداد کاربر مجاز: <b>بدون محدودیت کاربر</b>\n"
+        f"• هزینه حجم ({bd.gb} گیگ): {format_tomans(bd.gb_cost)}\n"
+        f"• هزینه زمان ({bd.days} روز): {format_tomans(bd.days_cost)}\n"
     )
     if bd.base_price > 0:
         summary += f"🔧 هزینه پایه: {format_tomans(bd.base_price)}\n"
@@ -341,7 +347,7 @@ async def cb_confirm_custom(cb: CallbackQuery, state: FSMContext) -> None:
             session=session,
             customer=cust,
             order_type=mode,
-            plan_title=f"پلن دلخواه ({gb} گیگ / {days} روز)",
+            plan_title=format_plan_label_fa(gb, days),
             data_limit_gb=gb,
             duration_days=days,
             total_tomans=bd.total_tomans,

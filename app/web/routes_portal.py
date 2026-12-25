@@ -18,6 +18,7 @@ from app.services.pricing import CustomPlanValidationError, calculate_custom_pla
 from app.services.referral import find_referrer_by_mobile
 from app.utils import (
     format_bytes_gb,
+    format_plan_label_fa,
     format_tomans,
     generate_referral_code,
     hash_password,
@@ -41,6 +42,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/portal")
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 templates.env.globals["format_tomans"] = format_tomans
+templates.env.globals["format_plan_label_fa"] = format_plan_label_fa
 templates.env.globals["format_bytes_gb"] = format_bytes_gb
 templates.env.globals["to_jalali"] = to_jalali_str
 templates.env.globals["ts_to_jalali"] = ts_to_jalali_str

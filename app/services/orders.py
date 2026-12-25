@@ -12,7 +12,7 @@ from app.db.database import get_setting
 from app.db.models import CustomPlanConfig, Customer, Invoice, Order, Plan, VpnAccount
 from app.services.novinopay import NovinoPayClient, PaymentRequestResult
 from app.services.pasarguard import PasarGuardClient, PasarGuardError
-from app.utils import format_tomans, generate_invoice_code, to_jalali_str
+from app.utils import format_plan_label_fa, format_tomans, generate_invoice_code, to_jalali_str
 
 logger = logging.getLogger(__name__)
 
@@ -40,8 +40,8 @@ def format_invoice_text(
         f"🔢 شماره فاکتور: <code>{inv_code}</code>",
         f"📅 تاریخ: {to_jalali_str(paid_dt)}",
         f"📦 نوع سفارش: {order_type_label(order.order_type)}",
-        f"🏷 عنوان پلن: {order.plan_title}",
-        f"📊 حجم: {'نامحدود' if order.data_limit_gb <= 0 else f'{order.data_limit_gb} گیگابایت'} | ⏳ مدت: {order.duration_days} روز",
+        f"🏷 پلن: <b>{format_plan_label_fa(order.data_limit_gb, order.duration_days)}</b>",
+        f"♾️ تعداد کاربر: <b>بدون محدودیت کاربر و دستگاه</b>",
     ]
     if order.target_username:
         lines.append(f"👤 نام سرویس: <code>{order.target_username}</code>")

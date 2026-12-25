@@ -6,8 +6,9 @@
 
 <div class="card">
   <h1>🛒 {{ order_type_label(mode) }}</h1>
+  <div style="font-size:13.5px;color:#7dd3fc;margin-bottom:6px;">♾️ تمامی سرویس‌ها <b>بدون محدودیت تعداد کاربر و دستگاه</b> هستند.</div>
   {% if target %}
-    <div style="font-size:14px;">👤 سرویس هدف: <b class="ltr" style="color:var(--accent);">{{ target }}</b></div>
+    <div style="font-size:14px;">👤 سرویس: <b class="ltr" style="color:var(--accent);">{{ target }}</b></div>
   {% endif %}
   {% if customer.wallet_balance > 0 %}
     <div style="font-size:13px;color:#86efac;margin-top:6px;">🎁 اعتبار کیف پول شما ({{ format_tomans(customer.wallet_balance) }}) به صورت خودکار از مبلغ فاکتور کسر می‌شود.</div>
@@ -20,11 +21,9 @@
   {% for p in plans %}
   <div class="card" style="margin-bottom:0;display:flex;flex-direction:column;justify-content:space-between;">
     <div>
-      <h2 style="margin-bottom:6px;">{{ p.title }}</h2>
-      <div style="font-size:13.5px;color:var(--muted);margin-bottom:12px;">
-        📊 حجم: <b style="color:#fff;">{{ 'نامحدود' if p.data_limit_gb <= 0 else p.data_limit_gb ~ ' گیگابایت' }}</b>
-        &nbsp;|&nbsp;
-        ⏳ مدت: <b style="color:#fff;">{{ p.duration_days }} روز</b>
+      <h2 style="margin-bottom:6px;">{{ format_plan_label_fa(p.data_limit_gb, p.duration_days) }}</h2>
+      <div style="font-size:13px;color:var(--muted);margin-bottom:12px;">
+        ♾️ بدون محدودیت تعداد کاربر و دستگاه
       </div>
       <div style="font-size:20px;font-weight:800;color:#86efac;margin-bottom:14px;">{{ format_tomans(p.price_tomans) }}</div>
     </div>

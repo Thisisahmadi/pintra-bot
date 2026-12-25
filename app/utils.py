@@ -40,6 +40,23 @@ def format_tomans(amount: int) -> str:
     return f"{int(amount):,} تومان"
 
 
+def format_duration_fa(days: int) -> str:
+    if days <= 0:
+        return "نامحدود"
+    month_map = {30: "۱ ماهه", 60: "۲ ماهه", 90: "۳ ماهه", 120: "۴ ماهه", 180: "۶ ماهه", 360: "۱ ساله", 365: "۱ ساله"}
+    if days in month_map:
+        return month_map[days]
+    if days % 30 == 0 and days < 360:
+        return f"{days // 30} ماهه"
+    return f"{days} روزه"
+
+
+def format_plan_label_fa(data_limit_gb: int, duration_days: int) -> str:
+    vol = "حجم نامحدود" if data_limit_gb <= 0 else f"{data_limit_gb} گیگابایت"
+    dur = format_duration_fa(duration_days)
+    return f"{vol} - {dur}"
+
+
 def format_bytes_gb(num_bytes: Optional[int]) -> str:
     if num_bytes is None or num_bytes <= 0:
         return "نامحدود"

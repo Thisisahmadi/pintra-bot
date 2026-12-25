@@ -48,6 +48,7 @@ async def ensure_approved_or_start_onboarding(message: Message, state: FSMContex
     await state.set_state(OnboardingStates.waiting_full_name)
     await message.answer(
         "👋 سلام! به ربات <b>پینترا نت (Pintra)</b> خوش آمدید.\n\n"
+        "♾️ <b>تمامی سرویس‌های ما بدون محدودیت کاربر و دستگاه هستند.</b>\n"
         "🔐 این سرویس به صورت <b>دعوت‌نامه‌ای (Invite-Only)</b> فعالیت می‌کند.\n"
         "برای فعال‌سازی حساب کاربری، لطفاً ابتدا <b>نام و نام خانوادگی</b> خود را وارد کنید:",
         parse_mode="HTML",

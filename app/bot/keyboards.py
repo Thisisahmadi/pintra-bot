@@ -10,7 +10,7 @@ from aiogram.types import (
 )
 
 from app.db.models import Plan
-from app.utils import format_tomans
+from app.utils import format_plan_label_fa, format_tomans
 
 # Main ReplyKeyboard labels (clean pro layout)
 BTN_BUY = "🛒 خرید سرویس"
@@ -98,8 +98,8 @@ def plans_inline_keyboard(
     """
     rows: List[List[InlineKeyboardButton]] = []
     for p in plans:
-        gb_label = "نامحدود" if p.data_limit_gb <= 0 else f"{p.data_limit_gb}GB"
-        text = f"📦 {p.title} ({gb_label} / {p.duration_days} روز) — {format_tomans(p.price_tomans)}"
+        label = format_plan_label_fa(p.data_limit_gb, p.duration_days)
+        text = f"📦 {label} | {format_tomans(p.price_tomans)}"
         cb = f"buy_plan:{mode}:{p.id}:{target_username}"
         rows.append([InlineKeyboardButton(text=text, callback_data=cb)])
 
