@@ -167,7 +167,7 @@ if [ -z "$WEBHOOK_SECRET" ] || [ "$WEBHOOK_SECRET" = "change-me-to-a-random-webh
   WEBHOOK_SECRET=$(openssl rand -hex 24)
 fi
 
-# 5. SSL Setup (matching paytakht-repricer — works behind ArvanCloud without port 80/443)
+# 5. SSL Setup (works behind ArvanCloud without port 80/443)
 APP_HOST="0.0.0.0"
 SSL_CERTFILE=$(env_get "SSL_CERTFILE")
 SSL_KEYFILE=$(env_get "SSL_KEYFILE")

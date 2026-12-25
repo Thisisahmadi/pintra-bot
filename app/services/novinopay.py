@@ -32,8 +32,8 @@ class PaymentVerifyResult:
 
 class NovinoPayClient:
     """
-    Async NovinoPay IPG v2 client (ported from Paytakht Dental /asanpardakht).
-    Routes requests through optional SOCKS5 proxy so Finland server can reach NovinoPay.
+    Async NovinoPay IPG v2 client.
+    Routes requests through optional SOCKS5 proxy so remote servers can reach NovinoPay.
     """
 
     def __init__(self, settings: Optional[Settings] = None) -> None:

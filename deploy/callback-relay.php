@@ -1,14 +1,14 @@
 <?php
 /**
- * Pintra Bot — Ultra-Lightweight NovinoPay Callback Redirect Relay
+ * Pintra Bot — Lightweight NovinoPay Callback Redirect Relay
  *
  * Upload this single file to your registered Iranian domain, e.g.:
- *   https://paytakhtdental.com/asanpardakht/pintra_callback.php
+ *   https://yourdomain.ir/pay/relay.php
  *
- * Then set in /opt/pintra-bot/.env on your Finland server:
- *   NOVINOPAY_CALLBACK_URL=https://paytakhtdental.com/asanpardakht/pintra_callback.php
+ * Then set in /opt/pintra-bot/.env on your bot server:
+ *   NOVINOPAY_CALLBACK_URL=https://yourdomain.ir/pay/relay.php
  *
- * No secrets, no database, and no WordPress changes required.
+ * No secrets, no database, and no CMS changes required.
  * Verification is always performed server-to-server by Pintra Bot.
  */
 
