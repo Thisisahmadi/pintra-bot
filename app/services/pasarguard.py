@@ -5,6 +5,7 @@ import secrets
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlparse
 
 import httpx
 
@@ -27,16 +28,26 @@ class PasarGuardClient:
 
     @property
     def base_url(self) -> str:
-        return self.settings.pasarguard_url.rstrip("/")
+        raw = self.settings.pasarguard_url.strip().rstrip("/")
+        parsed = urlparse(raw)
+        if parsed.scheme and parsed.netloc:
+            # Strip accidental dashboard/login/docs path pasted from browser
+            path = parsed.path.rstrip("/")
+            if path and not path.startswith("/api"):
+                return f"{parsed.scheme}://{parsed.netloc}"
+        return raw
 
     def _client(self) -> httpx.AsyncClient:
         return httpx.AsyncClient(
             base_url=self.base_url,
             verify=self.settings.pasarguard_verify_ssl,
             timeout=httpx.Timeout(20.0, connect=10.0),
+            follow_redirects=False,
         )
 
     async def _ensure_token(self, force_refresh: bool = False) -> str:
+        if self.settings.pasarguard_api_key.strip():
+            return self.settings.pasarguard_api_key.strip()
         now = time.monotonic()
         if not force_refresh and self._token and now < self._token_expires_at:
             return self._token
@@ -53,7 +64,10 @@ class PasarGuardClient:
                 headers={"Content-Type": "application/x-www-form-urlencoded"},
             )
         if resp.status_code != 200:
-            raise PasarGuardError(f"احراز هویت پاسارگارد ناموفق بود (HTTP {resp.status_code}): {resp.text[:200]}")
+            raise PasarGuardError(
+                f"احراز هویت پاسارگارد ({self.base_url}/api/admin/token) ناموفق بود "
+                f"(HTTP {resp.status_code}): {resp.text[:200]}"
+            )
 
         data = resp.json()
         token = data.get("access_token")

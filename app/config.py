@@ -44,6 +44,7 @@ class Settings(BaseSettings):
     pasarguard_url: str = Field(default="", alias="PASARGUARD_URL")
     pasarguard_username: str = Field(default="", alias="PASARGUARD_USERNAME")
     pasarguard_password: str = Field(default="", alias="PASARGUARD_PASSWORD")
+    pasarguard_api_key: str = Field(default="", alias="PASARGUARD_API_KEY")
     pasarguard_verify_ssl: bool = Field(default=True, alias="PASARGUARD_VERIFY_SSL")
 
     # NovinoPay IPG v2
