@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% block title %}درخت معرف‌ها — پینترا بات{% endblock %}
+{% block content %}
+<style>
+  .tree-ul { list-style: none; padding-right: 22px; margin: 6px 0; border-right: 1px dashed #334155; }
+  .tree-root { padding-right: 0; border-right: none; }
+  .tree-node {
+    background: #0f172a;
+    border: 1px solid #24324a;
+    border-radius: 10px;
+    padding: 10px 14px;
+    margin: 8px 0;
+  }
+  .tree-node summary { cursor: pointer; list-style: none; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .tree-node summary::-webkit-details-marker { display: none; }
+  .chain-box { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+  .chain-step {
+    background: #0f172a; border: 1px solid #38bdf8; border-radius: 10px;
+    padding: 8px 12px; font-size: 13px;
+  }
+  .chain-arrow { color: var(--accent); font-size: 18px; font-weight: 800; }
+</style>
+
+<div class="topbar">
+  <h1>🌳 درخت معرف‌ها (Invite-Only Tree)</h1>
+  <form method="get" action="{{ admin_path }}/tree" class="row-inline">
+    <input type="text" name="lookup" value="{{ lookup }}" placeholder="جستجو نام یا موبایل برای مسیر تا نفر اول..." style="width:300px;">
+    <button class="btn" type="submit">🔎 ردیابی تا نفر اول</button>
+  </form>
+</div>
+
+{% if lookup %}
+<div class="card">
+  <h2>🔎 نتیجه ردیابی مسیر تا نفر اول (ریشه)</h2>
+  {% if lookup_target and chain %}
+    <div class="chain-box">
+      {% for step in chain %}
+        <div class="chain-step">
+          {% if loop.first %}<span class="badge b-ok">نفر اول (ریشه)</span><br>{% endif %}
+          {% if loop.last %}<span class="badge b-info">کاربر جستجوشده</span><br>{% endif %}
+          <b>{{ step.full_name }}</b><br>
+          <span class="ltr" style="color:var(--muted);">{{ step.mobile or '—' }}</span>
+        </div>
+        {% if not loop.last %}<span class="chain-arrow">⬅️</span>{% endif %}
+      {% endfor %}
+    </div>
+  {% else %}
+    <p style="color:#fca5a5;">کاربری با مشخصات «{{ lookup }}» یافت نشد.</p>
+  {% endif %}
+</div>
+{% endif %}
+
+{% macro render_node(node) %}
+<li>
+  <details class="tree-node" open>
+    <summary>
+      <div>
+        {% if node.children %}📂{% else %}👤{% endif %}
+        <b>{{ node.full_name }}</b>
+        <span class="ltr" style="color:var(--accent);margin-right:6px;">{{ node.mobile }}</span>
+        {% if node.is_root %}<span class="badge b-ok">نفر اول (ریشه)</span>{% endif %}
+        {% if node.is_banned %}<span class="badge b-err">مسدود</span>{% endif %}
+      </div>
+      <div class="row-inline" style="font-size:12px;color:var(--muted);">
+        <span>دعوت مستقیم: <b style="color:#fff;">{{ node.direct_count }}</b></span>
+        <span>کل زیرمجموعه: <b style="color:#fff;">{{ node.total_descendants }}</b></span>
+        <span>سرویس: <b style="color:#fff;">{{ node.accounts_count }}</b></span>
+        <span>خرید: <b style="color:#86efac;">{{ format_tomans(node.total_spent) }}</b></span>
+      </div>
+    </summary>
+    {% if node.children %}
+      <ul class="tree-ul">
+        {% for child in node.children %}
+          {{ render_node(child) }}
+        {% endfor %}
+      </ul>
+    {% endif %}
+  </details>
+</li>
+{% endmacro %}
+
+<div class="card">
+  <h2>🌲 ساختار کامل درخت کاربران</h2>
+  {% if tree_roots %}
+    <ul class="tree-ul tree-root">
+      {% for root in tree_roots %}
+        {{ render_node(root) }}
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p style="color:var(--muted);">هنوز هیچ کاربری ثبت نشده است. از بخش «مشتریان» اولین عضو ریشه را اضافه کنید.</p>
+  {% endif %}
+</div>
+{% endblock %}

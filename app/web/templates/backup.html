@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}بکاپ و ریستور — پینترا بات{% endblock %}
+{% block content %}
+<div class="topbar">
+  <h1>💾 بکاپ و ریستور دیتابیس</h1>
+</div>
+
+<div class="grid grid-2">
+  <div class="card">
+    <h2>📤 گرفتن بکاپ فوری</h2>
+    <p style="font-size:13.5px;color:var(--muted);">
+      بکاپ شبانه به صورت خودکار ساعت <b>{{ cfg.backup_hour }}:{{ '%02d'|format(cfg.backup_minute|int) }}</b> (به وقت تهران) به تلگرام
+      (<span class="ltr">{{ backup_chat_id or 'تنظیم نشده در .env' }}</span>) ارسال می‌شود.
+    </p>
+    <div class="row-inline">
+      <a class="btn" href="{{ admin_path }}/backup/download">⬇️ دانلود فایل بکاپ (.db.gz)</a>
+      <form method="post" action="{{ admin_path }}/backup/send-telegram">
+        <button class="btn btn-ok" type="submit">✈️ ارسال بکاپ فوری به تلگرام</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>🔁 بازیابی دیتابیس (Restore)</h2>
+    <p style="font-size:13px;color:var(--muted);">
+      فایل <code>.db</code> یا <code>.db.gz</code> را آپلود کنید. پیش از جایگزینی، به صورت خودکار یک بکاپ ایمنی از دیتابیس فعلی ذخیره می‌شود.
+    </p>
+    <form method="post" action="{{ admin_path }}/backup/restore" enctype="multipart/form-data" onsubmit="return confirm('آیا از جایگزینی دیتابیس فعلی با این فایل مطمئن هستید؟')">
+      <div class="field">
+        <input type="file" name="file" accept=".db,.gz" required>
+      </div>
+      <button class="btn btn-danger" type="submit">⚠️ بازیابی دیتابیس</button>
+    </form>
+  </div>
+</div>
+
+<div class="card">
+  <h2>🗂 آخرین فایل‌های بکاپ روی سرور</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>نام فایل</th><th>حجم (KB)</th></tr></thead>
+      <tbody>
+        {% for f in files %}
+        <tr><td class="ltr">{{ f.name }}</td><td>{{ f.size_kb }} KB</td></tr>
+        {% else %}
+        <tr><td colspan="2" style="color:var(--muted);">هنوز بکاپی روی سرور ایجاد نشده است.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

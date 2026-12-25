@@ -1,0 +1,19 @@
+from __future__ import annotations
+
+from aiogram.fsm.state import State, StatesGroup
+
+
+class OnboardingStates(StatesGroup):
+    waiting_full_name = State()
+    waiting_mobile = State()
+    waiting_referrer_mobile = State()
+
+
+class LinkAccountStates(StatesGroup):
+    waiting_username = State()
+
+
+class CustomPlanStates(StatesGroup):
+    waiting_gb = State()
+    waiting_days = State()
+    confirm = State()

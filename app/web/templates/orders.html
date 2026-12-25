@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}سفارش‌ها و فاکتورها — پینترا بات{% endblock %}
+{% block content %}
+<div class="topbar">
+  <h1>🧾 سفارش‌ها و فاکتورها</h1>
+</div>
+
+<div class="card">
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>فاکتور</th>
+          <th>مشتری</th>
+          <th>نوع و پلن</th>
+          <th>سرویس</th>
+          <th>مبلغ</th>
+          <th>کد پیگیری (RefID)</th>
+          <th>وضعیت</th>
+          <th>تاریخ</th>
+          <th>عملیات</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for o in orders %}
+        {% set inv = invoices.get(o.id) %}
+        {% set c = cust_map.get(o.customer_id) %}
+        <tr>
+          <td><span class="ltr">{{ inv.invoice_code if inv else 'ORD-' ~ o.id }}</span></td>
+          <td>
+            {{ c.full_name if c else '-' }}<br>
+            <span class="ltr" style="color:var(--muted);">{{ c.mobile if c else '' }}</span>
+          </td>
+          <td>{{ o.plan_title }}<br><small style="color:var(--muted);">{{ o.order_type }}</small></td>
+          <td><span class="ltr">{{ o.target_username or '—' }}</span></td>
+          <td>{{ format_tomans(o.total_tomans) }}</td>
+          <td>
+            <span class="ltr">{{ inv.ref_id if inv and inv.ref_id else '—' }}</span>
+            {% if inv and inv.card_pan %}<br><small class="ltr" style="color:var(--muted);">{{ inv.card_pan }}</small>{% endif %}
+          </td>
+          <td>
+            {% if o.status == 'provisioned' %}<span class="badge b-ok">فعال‌شده</span>
+            {% elif o.status == 'paid' %}<span class="badge b-info">پرداخت‌شده</span>
+            {% elif o.status == 'provision_failed' %}<span class="badge b-err" title="{{ o.error_message }}">خطای فعال‌سازی</span>
+            {% elif o.status == 'pending' %}<span class="badge b-warn">در انتظار</span>
+            {% else %}<span class="badge b-err">{{ o.status }}</span>{% endif %}
+          </td>
+          <td>{{ to_jalali(o.created_at) }}</td>
+          <td>
+            {% if o.status in ['paid', 'provision_failed'] %}
+            <form method="post" action="{{ admin_path }}/orders/{{ o.id }}/retry">
+              <button class="btn btn-sm btn-ok" type="submit">🔁 فعال‌سازی مجدد</button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="9" style="color:var(--muted);">هیچ سفارشی ثبت نشده است.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block title %}داشبورد — پینترا بات{% endblock %}
+{% block content %}
+<div class="topbar">
+  <h1>📊 داشبورد مدیریت</h1>
+  <form method="post" action="{{ admin_path }}/monitor/run">
+    <button class="btn btn-ok" type="submit">🔄 بررسی دستی پلن‌های بعدی (Next Plan)</button>
+  </form>
+</div>
+
+<div class="grid grid-4" style="margin-bottom:20px;">
+  <div class="card">
+    <div class="stat-label">👥 کل مشتریان</div>
+    <div class="stat-value">{{ stats.customers }}</div>
+  </div>
+  <div class="card">
+    <div class="stat-label">🔋 سرویس‌های متصل</div>
+    <div class="stat-value">{{ stats.accounts }}</div>
+  </div>
+  <div class="card">
+    <div class="stat-label">🧾 سفارش‌های موفق</div>
+    <div class="stat-value">{{ stats.orders }}</div>
+  </div>
+  <div class="card">
+    <div class="stat-label">💰 مجموع فروش</div>
+    <div class="stat-value" style="font-size:20px;">{{ format_tomans(stats.revenue) }}</div>
+  </div>
+</div>
+
+<div class="grid grid-2">
+  <div class="card">
+    <h2>🧾 آخرین سفارش‌ها</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>#</th><th>مشتری</th><th>پلن</th><th>مبلغ</th><th>وضعیت</th></tr>
+        </thead>
+        <tbody>
+          {% for o in recent_orders %}
+          <tr>
+            <td>{{ o.id }}</td>
+            <td>{{ cust_map[o.customer_id].full_name if o.customer_id in cust_map else '-' }}</td>
+            <td>{{ o.plan_title }}</td>
+            <td>{{ format_tomans(o.total_tomans) }}</td>
+            <td>
+              {% if o.status == 'provisioned' %}<span class="badge b-ok">فعال‌شده</span>
+              {% elif o.status == 'provision_failed' %}<span class="badge b-err">خطای فعال‌سازی</span>
+              {% elif o.status == 'pending' %}<span class="badge b-warn">در انتظار</span>
+              {% else %}<span class="badge b-info">{{ o.status }}</span>{% endif %}
+            </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="5" style="color:var(--muted);">هنوز سفارشی ثبت نشده است.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>🚀 آخرین نوتیف‌های شروع پلن بعدی</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>سرویس</th><th>مشتری</th><th>ارسال</th><th>تاریخ</th></tr>
+        </thead>
+        <tbody>
+          {% for n in recent_notifs %}
+          <tr>
+            <td><span class="ltr">{{ n.pasarguard_username }}</span></td>
+            <td>{{ cust_map[n.customer_id].full_name if n.customer_id in cust_map else '-' }}</td>
+            <td>{% if n.sent_ok %}<span class="badge b-ok">ارسال شد</span>{% else %}<span class="badge b-err">خطا</span>{% endif %}</td>
+            <td>{{ to_jalali(n.created_at) }}</td>
+          </tr>
+          {% else %}
+          <tr><td colspan="4" style="color:var(--muted);">هنوز نوتیفی ارسال نشده است.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

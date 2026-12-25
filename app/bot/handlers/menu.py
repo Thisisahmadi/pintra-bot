@@ -1,0 +1,561 @@
+from __future__ import annotations
+
+import io
+import logging
+
+import qrcode
+from aiogram import F, Router
+from aiogram.filters import Command
+from aiogram.fsm.context import FSMContext
+from aiogram.types import (
+    BufferedInputFile,
+    CallbackQuery,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Message,
+)
+from sqlalchemy import desc, func, select
+
+from app.bot.handlers.onboarding import ensure_approved_or_start_onboarding, get_customer_by_tg
+from app.bot.keyboards import (
+    BTN_ACCOUNT,
+    BTN_CANCEL,
+    BTN_FREE_CREDIT,
+    BTN_FREE_TEST,
+    BTN_GUIDE,
+    BTN_SERVICES,
+    BTN_SUPPORT,
+    account_inline_keyboard,
+    cancel_keyboard,
+    main_menu_keyboard,
+    service_actions_keyboard,
+)
+from app.bot.states import LinkAccountStates
+from app.config import get_settings
+from app.db.database import get_session_factory, get_setting
+from app.db.models import Customer, Invoice, Order, VpnAccount
+from app.services.backup import send_backup_to_telegram
+from app.services.orders import format_invoice_text, order_type_label
+from app.services.pasarguard import PasarGuardClient
+from app.utils import format_bytes_gb, format_tomans, to_jalali_str, ts_to_jalali_str
+
+logger = logging.getLogger(__name__)
+router = Router(name="menu")
+
+
+@router.message(F.text == BTN_CANCEL)
+async def handle_cancel(message: Message, state: FSMContext) -> None:
+    await state.clear()
+    await message.answer("عملیات لغو شد.", reply_markup=main_menu_keyboard())
+
+
+@router.message(F.text == BTN_ACCOUNT)
+async def show_account(message: Message, state: FSMContext) -> None:
+    customer = await ensure_approved_or_start_onboarding(message, state)
+    if not customer:
+        return
+
+    factory = get_session_factory()
+    async with factory() as session:
+        cust = await session.get(Customer, customer.id)
+        assert cust is not None
+        ref_str = "ریشه (نفر اول)" if cust.is_root else "—"
+        if cust.referred_by_id:
+            ref = await session.get(Customer, cust.referred_by_id)
+            if ref:
+                ref_str = f"{ref.full_name} (<code>{ref.mobile or '-'}</code>)"
+
+        acc_count = (
+            await session.execute(
+                select(func.count(VpnAccount.id)).where(VpnAccount.customer_id == cust.id)
+            )
+        ).scalar_one()
+        ord_count = (
+            await session.execute(
+                select(func.count(Order.id)).where(
+                    Order.customer_id == cust.id, Order.status.in_(["paid", "provisioned"])
+                )
+            )
+        ).scalar_one()
+        direct_refs = (
+            await session.execute(
+                select(func.count(Customer.id)).where(Customer.referred_by_id == cust.id)
+            )
+        ).scalar_one()
+
+    text = (
+        f"👤 <b>حساب کاربری شما</b>\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"🪪 نام و نام خانوادگی: <b>{cust.full_name}</b>\n"
+        f"📱 شماره موبایل: <code>{cust.mobile or '-'}</code>\n"
+        f"🤝 معرف شما: {ref_str}\n"
+        f"👥 افراد دعوت‌شده توسط شما: <b>{direct_refs}</b> نفر\n"
+        f"💰 اعتبار کیف پول: <b>{format_tomans(cust.wallet_balance)}</b>\n"
+        f"🔋 تعداد سرویس‌های متصل: <b>{acc_count}</b>\n"
+        f"🧾 سفارش‌های موفق: <b>{ord_count}</b>\n"
+        f"📅 تاریخ عضویت: {to_jalali_str(cust.created_at, with_time=False)}"
+    )
+    await message.answer(text, parse_mode="HTML", reply_markup=account_inline_keyboard())
+
+
+def _format_service_card(username: str, user_data: dict | None) -> str:
+    if not user_data:
+        return (
+            f"🔋 سرویس: <code>{username}</code>\n"
+            f"⚠️ در حال حاضر اطلاعات این سرویس از سرور پاسارگارد دریافت نشد."
+        )
+    status_map = {
+        "active": "🟢 فعال",
+        "limited": "🟠 اتمام حجم",
+        "expired": "🔴 منقضی شده",
+        "disabled": "⚫ غیرفعال",
+        "on_hold": "🟡 آماده شروع (On Hold)",
+    }
+    st = status_map.get(str(user_data.get("status", "")).lower(), str(user_data.get("status", "—")))
+    used = user_data.get("used_traffic") or 0
+    limit = user_data.get("data_limit") or 0
+    rem = max(0, limit - used) if limit > 0 else None
+
+    np = user_data.get("next_plan")
+    if isinstance(np, dict) and np:
+        np_gb = format_bytes_gb(np.get("data_limit"))
+        np_days = int(np.get("expire") or 0) // 86400
+        np_line = f"⏭ پلن بعدی رزرو شده: <b>{np_gb} / {np_days} روز</b> ✅"
+    else:
+        np_line = "⏭ پلن بعدی رزرو شده: ندارد"
+
+    return (
+        f"🔋 <b>سرویس: <code>{username}</code></b>\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"📡 وضعیت: {st}\n"
+        f"📊 مصرف‌شده: {format_bytes_gb(used)}\n"
+        f"📦 حجم کل: {format_bytes_gb(limit)}\n"
+        f"⏳ حجم باقی‌مانده: {format_bytes_gb(rem) if rem is not None else 'نامحدود'}\n"
+        f"📅 تاریخ انقضا: <b>{ts_to_jalali_str(user_data.get('expire'))}</b>\n"
+        f"{np_line}"
+    )
+
+
+@router.message(F.text == BTN_SERVICES)
+async def show_services(message: Message, state: FSMContext) -> None:
+    customer = await ensure_approved_or_start_onboarding(message, state)
+    if not customer:
+        return
+
+    factory = get_session_factory()
+    async with factory() as session:
+        accounts = (
+            await session.execute(
+                select(VpnAccount)
+                .where(VpnAccount.customer_id == customer.id)
+                .order_by(VpnAccount.id.desc())
+            )
+        ).scalars().all()
+
+    if not accounts:
+        kb = InlineKeyboardMarkup(
+            inline_keyboard=[
+                [InlineKeyboardButton(text="🔗 اتصال سرویس فعلی من", callback_data="link_account")]
+            ]
+        )
+        await message.answer(
+            "🔋 شما هنوز هیچ سرویس فعالی در ربات ندارید.\n\n"
+            "• برای خرید سرویس جدید روی <b>«📣 تعرفه‌ها»</b> بزنید.\n"
+            "• اگر قبلاً از ما سرویس داشته‌اید، روی دکمه زیر بزنید و یوزرنیم خود را متصل کنید تا نوتیف شروع پلن بعدی برایتان ارسال شود:",
+            parse_mode="HTML",
+            reply_markup=kb,
+        )
+        return
+
+    pg = PasarGuardClient()
+    for acc in accounts:
+        user_data = None
+        try:
+            user_data = await pg.get_user(acc.pasarguard_username)
+        except Exception as exc:
+            logger.warning("Failed fetching user %s: %s", acc.pasarguard_username, exc)
+        await message.answer(
+            _format_service_card(acc.pasarguard_username, user_data),
+            parse_mode="HTML",
+            reply_markup=service_actions_keyboard(acc.pasarguard_username),
+        )
+
+
+@router.callback_query(F.data.startswith("svc_refresh:"))
+async def cb_service_refresh(cb: CallbackQuery) -> None:
+    username = cb.data.split(":", 1)[1]
+    pg = PasarGuardClient()
+    user_data = None
+    try:
+        user_data = await pg.get_user(username)
+    except Exception:
+        pass
+    await cb.message.edit_text(
+        _format_service_card(username, user_data),
+        parse_mode="HTML",
+        reply_markup=service_actions_keyboard(username),
+    )
+    await cb.answer("وضعیت بروزرسانی شد ✅")
+
+
+@router.callback_query(F.data.startswith("svc_qr:"))
+async def cb_service_qr(cb: CallbackQuery) -> None:
+    username = cb.data.split(":", 1)[1]
+    pg = PasarGuardClient()
+    try:
+        user_data = await pg.get_user(username)
+    except Exception as exc:
+        await cb.answer(f"خطا در ارتباط با سرور: {exc}", show_alert=True)
+        return
+    if not user_data:
+        await cb.answer("سرویس یافت نشد.", show_alert=True)
+        return
+    sub_url = pg.build_subscription_url(user_data)
+    if not sub_url:
+        await cb.answer("لینک اشتراک برای این سرویس موجود نیست.", show_alert=True)
+        return
+
+    img = qrcode.make(sub_url)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    buf.seek(0)
+    await cb.message.answer_photo(
+        photo=BufferedInputFile(buf.getvalue(), filename=f"{username}_qr.png"),
+        caption=f"🔗 <b>لینک اشتراک سرویس <code>{username}</code>:</b>\n\n<code>{sub_url}</code>",
+        parse_mode="HTML",
+    )
+    await cb.answer()
+
+
+@router.callback_query(F.data == "link_account")
+async def cb_link_account(cb: CallbackQuery, state: FSMContext) -> None:
+    await state.set_state(LinkAccountStates.waiting_username)
+    await cb.message.answer(
+        "🔗 لطفاً <b>نام کاربری (Username)</b> سرویس خود در پنل پاسارگارد را وارد کنید:\n"
+        "(پس از اتصال، وضعیت سرویس و نوتیف شروع پلن بعدی به صورت خودکار برایتان ارسال می‌شود.)",
+        parse_mode="HTML",
+        reply_markup=cancel_keyboard(),
+    )
+    await cb.answer()
+
+
+@router.message(LinkAccountStates.waiting_username)
+async def step_link_username(message: Message, state: FSMContext) -> None:
+    username = (message.text or "").strip()
+    if not username or len(username) < 2:
+        await message.answer("⚠️ نام کاربری معتبر نیست. دوباره وارد کنید:")
+        return
+
+    customer = await ensure_approved_or_start_onboarding(message, state)
+    if not customer:
+        return
+
+    pg = PasarGuardClient()
+    try:
+        user_data = await pg.get_user(username)
+    except Exception as exc:
+        await message.answer(
+            f"⚠️ خطا در استعلام از سرور پاسارگارد: <code>{exc}</code>",
+            parse_mode="HTML",
+            reply_markup=main_menu_keyboard(),
+        )
+        await state.clear()
+        return
+
+    if not user_data:
+        await message.answer("❌ کاربری با این نام کاربری در سرور پاسارگارد یافت نشد. لطفاً دقت کنید و دوباره ارسال کنید:")
+        return
+
+    factory = get_session_factory()
+    async with factory() as session:
+        existing = (
+            await session.execute(
+                select(VpnAccount).where(VpnAccount.pasarguard_username == username)
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            if existing.customer_id == customer.id:
+                await message.answer("✅ این سرویس قبلاً به حساب شما متصل شده است.", reply_markup=main_menu_keyboard())
+            else:
+                await message.answer(
+                    "⚠️ این سرویس قبلاً به یک حساب کاربری دیگر متصل شده است. در صورت نیاز با پشتیبانی تماس بگیرید.",
+                    reply_markup=main_menu_keyboard(),
+                )
+            await state.clear()
+            return
+
+        session.add(
+            VpnAccount(
+                customer_id=customer.id,
+                pasarguard_username=username,
+                last_status=str(user_data.get("status") or ""),
+                last_expire=str(user_data.get("expire") or ""),
+                last_data_limit=user_data.get("data_limit"),
+                last_used_traffic=user_data.get("used_traffic"),
+                had_next_plan=isinstance(user_data.get("next_plan"), dict) and bool(user_data.get("next_plan")),
+            )
+        )
+        await session.commit()
+
+    await state.clear()
+    await message.answer(
+        f"✅ سرویس <code>{username}</code> با موفقیت به حساب شما متصل شد!\n"
+        "از این پس به محض فعال شدن پلن بعدی (Next Plan)، نوتیف آن برایتان ارسال می‌شود.",
+        parse_mode="HTML",
+        reply_markup=main_menu_keyboard(),
+    )
+
+
+@router.callback_query(F.data.startswith("history:"))
+async def cb_history(cb: CallbackQuery) -> None:
+    customer = await get_customer_by_tg(cb.from_user.id)
+    if not customer:
+        await cb.answer("لطفاً ابتدا /start را بزنید.", show_alert=True)
+        return
+
+    page = int(cb.data.split(":")[1] or "0")
+    page_size = 6
+
+    factory = get_session_factory()
+    async with factory() as session:
+        orders = (
+            await session.execute(
+                select(Order)
+                .where(Order.customer_id == customer.id)
+                .order_by(desc(Order.id))
+                .offset(page * page_size)
+                .limit(page_size + 1)
+            )
+        ).scalars().all()
+
+        has_next = len(orders) > page_size
+        orders = orders[:page_size]
+
+        if not orders:
+            await cb.message.answer("🧾 تاریخچه سفارش‌ها و فاکتورهای شما خالی است.")
+            await cb.answer()
+            return
+
+        status_icon = {
+            "provisioned": "✅",
+            "paid": "🟢",
+            "pending": "⏳",
+            "provision_failed": "⚠️",
+            "cancelled": "❌",
+        }
+        buttons = []
+        lines = ["🧾 <b>تاریخچه سفارش‌ها و فاکتورهای شما:</b>\n"]
+        for o in orders:
+            inv = (
+                await session.execute(select(Invoice).where(Invoice.order_id == o.id))
+            ).scalar_one_or_none()
+            inv_code = inv.invoice_code if inv else f"ORD-{o.id}"
+            ic = status_icon.get(o.status, "•")
+            lines.append(
+                f"{ic} <code>{inv_code}</code> | {o.plan_title} | {format_tomans(o.total_tomans)} | {to_jalali_str(o.created_at, with_time=False)}"
+            )
+            buttons.append(
+                [InlineKeyboardButton(text=f"{ic} فاکتور {inv_code}", callback_data=f"inv_view:{inv_code}")]
+            )
+
+        nav_row = []
+        if page > 0:
+            nav_row.append(InlineKeyboardButton(text="⬅️ صفحه قبل", callback_data=f"history:{page - 1}"))
+        if has_next:
+            nav_row.append(InlineKeyboardButton(text="صفحه بعد ➡️", callback_data=f"history:{page + 1}"))
+        if nav_row:
+            buttons.append(nav_row)
+
+    await cb.message.answer(
+        "\n".join(lines),
+        parse_mode="HTML",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons),
+    )
+    await cb.answer()
+
+
+@router.callback_query(F.data.startswith("inv_view:"))
+async def cb_invoice_view(cb: CallbackQuery) -> None:
+    inv_code = cb.data.split(":", 1)[1]
+    customer = await get_customer_by_tg(cb.from_user.id)
+    if not customer:
+        await cb.answer("دسترسی نامعتبر.", show_alert=True)
+        return
+
+    factory = get_session_factory()
+    async with factory() as session:
+        inv = (
+            await session.execute(select(Invoice).where(Invoice.invoice_code == inv_code))
+        ).scalar_one_or_none()
+        if not inv:
+            await cb.answer("فاکتور یافت نشد.", show_alert=True)
+            return
+        order = await session.get(Order, inv.order_id)
+        if not order or order.customer_id != customer.id:
+            await cb.answer("دسترسی غیرمجاز.", show_alert=True)
+            return
+        brand = await get_setting(session, "brand_name", "پینترا نت (Pintra)")
+        text = format_invoice_text(order, inv, brand)
+
+    await cb.message.answer(text, parse_mode="HTML")
+    await cb.answer()
+
+
+@router.message(F.text == BTN_FREE_CREDIT)
+async def show_free_credit(message: Message, state: FSMContext) -> None:
+    customer = await ensure_approved_or_start_onboarding(message, state)
+    if not customer:
+        return
+
+    factory = get_session_factory()
+    async with factory() as session:
+        reward = int(await get_setting(session, "referral_reward_tomans", "20000") or "0")
+        direct_refs = (
+            await session.execute(
+                select(func.count(Customer.id)).where(Customer.referred_by_id == customer.id)
+            )
+        ).scalar_one()
+
+    await message.answer(
+        f"🎁 <b>اعتبار رایگان و دعوت از دوستان</b>\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"از آنجا که ربات به صورت دعوت‌نامه‌ای است، دوستان شما برای ورود نیاز به شماره موبایل شما به عنوان معرف دارند:\n\n"
+        f"📱 شماره معرف شما: <code>{customer.mobile or '-'}</code>\n\n"
+        f"💰 با اولین خرید هر دوست، مبلغ <b>{format_tomans(reward)}</b> به کیف پول شما اضافه می‌شود.\n"
+        f"👥 تعداد دعوت‌شدگان شما تا الان: <b>{direct_refs} نفر</b>\n"
+        f"💳 موجودی فعلی کیف پول شما: <b>{format_tomans(customer.wallet_balance)}</b>",
+        parse_mode="HTML",
+    )
+
+
+@router.message(F.text == BTN_FREE_TEST)
+async def handle_free_test(message: Message, state: FSMContext) -> None:
+    customer = await ensure_approved_or_start_onboarding(message, state)
+    if not customer:
+        return
+
+    factory = get_session_factory()
+    async with factory() as session:
+        cust = await session.get(Customer, customer.id)
+        assert cust is not None
+        enabled = (await get_setting(session, "free_test_enabled", "true")).lower() == "true"
+        if not enabled:
+            await message.answer("⌛ در حال حاضر سرویس تست رایگان غیرفعال است.")
+            return
+        if cust.used_free_test:
+            await message.answer("⚠️ شما قبلاً یک‌بار از سرویس تست رایگان استفاده کرده‌اید.")
+            return
+
+        gb = int(await get_setting(session, "free_test_gb", "1") or "1")
+        hours = int(await get_setting(session, "free_test_hours", "24") or "24")
+        group_ids = PasarGuardClient.parse_group_ids(await get_setting(session, "free_test_group_ids", ""))
+
+        pg = PasarGuardClient()
+        username = PasarGuardClient.generate_username("test")
+        try:
+            user_data = await pg.create_user(
+                username=username,
+                data_limit_gb=gb,
+                duration_days=0,
+                duration_hours=hours,
+                group_ids=group_ids or None,
+                note=f"free_test | tg:{cust.telegram_id} | {cust.mobile}",
+            )
+        except Exception as exc:
+            await message.answer(f"❌ خطا در ساخت سرویس تست: <code>{exc}</code>", parse_mode="HTML")
+            return
+
+        cust.used_free_test = True
+        session.add(
+            VpnAccount(
+                customer_id=cust.id,
+                pasarguard_username=username,
+                last_status=str((user_data or {}).get("status") or "active"),
+                last_expire=str((user_data or {}).get("expire") or ""),
+                last_data_limit=(user_data or {}).get("data_limit"),
+            )
+        )
+        session.add(
+            Order(
+                customer_id=cust.id,
+                order_type="free_test",
+                plan_title=f"تست رایگان ({gb} گیگ / {hours} ساعت)",
+                data_limit_gb=gb,
+                duration_days=1,
+                target_username=username,
+                total_tomans=0,
+                payable_tomans=0,
+                status="provisioned",
+            )
+        )
+        await session.commit()
+        sub_url = pg.build_subscription_url(user_data or {})
+
+    await message.answer(
+        f"⌛ <b>سرویس تست رایگان شما آماده شد!</b>\n"
+        f"👤 نام کاربری: <code>{username}</code>\n"
+        f"📊 حجم: {gb} گیگابایت | ⏳ مدت: {hours} ساعت\n\n"
+        f"🔗 لینک اشتراک:\n<code>{sub_url}</code>",
+        parse_mode="HTML",
+    )
+
+
+@router.message(F.text == BTN_SUPPORT)
+async def show_support(message: Message, state: FSMContext) -> None:
+    customer = await ensure_approved_or_start_onboarding(message, state)
+    if not customer:
+        return
+    factory = get_session_factory()
+    async with factory() as session:
+        text = await get_setting(session, "support_text")
+    await message.answer(text, parse_mode="HTML")
+
+
+@router.message(F.text == BTN_GUIDE)
+async def show_guide(message: Message, state: FSMContext) -> None:
+    customer = await ensure_approved_or_start_onboarding(message, state)
+    if not customer:
+        return
+    factory = get_session_factory()
+    async with factory() as session:
+        text = await get_setting(session, "guide_text")
+    await message.answer(text, parse_mode="HTML")
+
+
+@router.message(Command("backup"))
+async def cmd_admin_backup(message: Message) -> None:
+    if not message.from_user or message.from_user.id not in get_settings().admin_ids:
+        return
+    ok, msg = await send_backup_to_telegram(message.bot, chat_id=message.chat.id, reason="بکاپ دستی از تلگرام")
+    if not ok:
+        await message.answer(f"❌ {msg}")
+
+
+@router.message(Command("stats"))
+async def cmd_admin_stats(message: Message) -> None:
+    if not message.from_user or message.from_user.id not in get_settings().admin_ids:
+        return
+    factory = get_session_factory()
+    async with factory() as session:
+        total_customers = (await session.execute(select(func.count(Customer.id)))).scalar_one()
+        total_accounts = (await session.execute(select(func.count(VpnAccount.id)))).scalar_one()
+        total_orders = (
+            await session.execute(
+                select(func.count(Order.id)).where(Order.status.in_(["paid", "provisioned"]))
+            )
+        ).scalar_one()
+        total_revenue = (
+            await session.execute(
+                select(func.coalesce(func.sum(Order.total_tomans), 0)).where(
+                    Order.status.in_(["paid", "provisioned"])
+                )
+            )
+        ).scalar_one()
+    await message.answer(
+        f"📊 <b>آمار سریع Pintra Bot</b>\n"
+        f"👥 کل کاربران: <b>{total_customers}</b>\n"
+        f"🔋 سرویس‌های متصل: <b>{total_accounts}</b>\n"
+        f"🧾 سفارش‌های موفق: <b>{total_orders}</b>\n"
+        f"💰 مجموع فروش: <b>{format_tomans(int(total_revenue))}</b>",
+        parse_mode="HTML",
+    )

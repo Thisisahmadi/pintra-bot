@@ -1,0 +1,221 @@
+from __future__ import annotations
+
+import logging
+import secrets
+import time
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional
+
+import httpx
+
+from app.config import Settings, get_settings
+
+logger = logging.getLogger(__name__)
+
+
+class PasarGuardError(Exception):
+    pass
+
+
+class PasarGuardClient:
+    """Async REST API client for remote PasarGuard panel (Germany server)."""
+
+    def __init__(self, settings: Optional[Settings] = None) -> None:
+        self.settings = settings or get_settings()
+        self._token: Optional[str] = None
+        self._token_expires_at: float = 0.0
+
+    @property
+    def base_url(self) -> str:
+        return self.settings.pasarguard_url.rstrip("/")
+
+    def _client(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            base_url=self.base_url,
+            verify=self.settings.pasarguard_verify_ssl,
+            timeout=httpx.Timeout(20.0, connect=10.0),
+        )
+
+    async def _ensure_token(self, force_refresh: bool = False) -> str:
+        now = time.monotonic()
+        if not force_refresh and self._token and now < self._token_expires_at:
+            return self._token
+        if not self.base_url or not self.settings.pasarguard_username:
+            raise PasarGuardError("تنظیمات اتصال به پنل پاسارگارد کامل نیست.")
+
+        async with self._client() as client:
+            resp = await client.post(
+                "/api/admin/token",
+                data={
+                    "username": self.settings.pasarguard_username,
+                    "password": self.settings.pasarguard_password,
+                },
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+            )
+        if resp.status_code != 200:
+            raise PasarGuardError(f"احراز هویت پاسارگارد ناموفق بود (HTTP {resp.status_code}): {resp.text[:200]}")
+
+        data = resp.json()
+        token = data.get("access_token")
+        if not token:
+            raise PasarGuardError("توکن دسترسی از پاسارگارد دریافت نشد.")
+        self._token = token
+        # Refresh proactively every 20 minutes
+        self._token_expires_at = now + 1200
+        return token
+
+    async def _request(self, method: str, path: str, **kwargs: Any) -> Any:
+        for attempt in range(2):
+            token = await self._ensure_token(force_refresh=(attempt == 1))
+            headers = dict(kwargs.pop("headers", {}))
+            headers["Authorization"] = f"Bearer {token}"
+            async with self._client() as client:
+                resp = await client.request(method, path, headers=headers, **kwargs)
+            if resp.status_code == 401 and attempt == 0:
+                continue
+            if resp.status_code >= 400:
+                raise PasarGuardError(f"PasarGuard {method} {path} failed ({resp.status_code}): {resp.text[:300]}")
+            if resp.status_code == 204 or not resp.content:
+                return None
+            return resp.json()
+        raise PasarGuardError("درخواست به پاسارگارد پس از تلاش مجدد ناموفق بود.")
+
+    async def ping(self) -> bool:
+        try:
+            await self._ensure_token(force_refresh=True)
+            return True
+        except Exception as exc:
+            logger.warning("PasarGuard ping failed: %s", exc)
+            return False
+
+    async def get_user(self, username: str) -> Optional[Dict[str, Any]]:
+        try:
+            return await self._request("GET", f"/api/user/{username}")
+        except PasarGuardError as exc:
+            if "(404)" in str(exc):
+                return None
+            raise
+
+    async def list_users(self, offset: int = 0, limit: int = 100, search: str = "") -> Dict[str, Any]:
+        params: Dict[str, Any] = {"offset": offset, "limit": limit}
+        if search:
+            params["search"] = search
+        return await self._request("GET", "/api/users", params=params)
+
+    async def get_user_templates(self) -> List[Dict[str, Any]]:
+        try:
+            res = await self._request("GET", "/api/user_templates")
+            if isinstance(res, list):
+                return res
+            if isinstance(res, dict) and "templates" in res:
+                return res["templates"]
+            return []
+        except Exception as exc:
+            logger.warning("Could not fetch user templates: %s", exc)
+            return []
+
+    async def get_groups(self) -> List[Dict[str, Any]]:
+        try:
+            res = await self._request("GET", "/api/groups")
+            if isinstance(res, list):
+                return res
+            if isinstance(res, dict) and "groups" in res:
+                return res["groups"]
+            return []
+        except Exception as exc:
+            logger.warning("Could not fetch groups: %s", exc)
+            return []
+
+    @staticmethod
+    def parse_group_ids(raw: str) -> List[int]:
+        ids: List[int] = []
+        for part in (raw or "").replace(";", ",").split(","):
+            part = part.strip()
+            if part.isdigit():
+                ids.append(int(part))
+        return ids
+
+    @staticmethod
+    def generate_username(prefix: str = "pnt") -> str:
+        return f"{prefix}_{secrets.token_hex(4)}"
+
+    async def create_user(
+        self,
+        username: str,
+        data_limit_gb: int,
+        duration_days: int,
+        group_ids: Optional[List[int]] = None,
+        note: str = "",
+        duration_hours: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        data_limit_bytes = int(data_limit_gb) * (1024 ** 3) if data_limit_gb > 0 else 0
+        now = datetime.now(timezone.utc)
+        if duration_hours is not None and duration_hours > 0:
+            expire_dt = now + timedelta(hours=duration_hours)
+        elif duration_days > 0:
+            expire_dt = now + timedelta(days=duration_days)
+        else:
+            expire_dt = None
+
+        payload: Dict[str, Any] = {
+            "username": username,
+            "status": "active",
+            "data_limit": data_limit_bytes,
+            "expire": int(expire_dt.timestamp()) if expire_dt else 0,
+            "data_limit_reset_strategy": "no_reset",
+            "note": note,
+        }
+        if group_ids:
+            payload["group_ids"] = group_ids
+
+        return await self._request("POST", "/api/user", json=payload)
+
+    async def renew_user_now(
+        self,
+        username: str,
+        data_limit_gb: int,
+        duration_days: int,
+        reset_usage: bool = True,
+    ) -> Dict[str, Any]:
+        if reset_usage:
+            try:
+                await self._request("POST", f"/api/user/{username}/reset")
+            except PasarGuardError as exc:
+                logger.warning("Reset usage failed for %s (continuing): %s", username, exc)
+
+        data_limit_bytes = int(data_limit_gb) * (1024 ** 3) if data_limit_gb > 0 else 0
+        expire_ts = int((datetime.now(timezone.utc) + timedelta(days=duration_days)).timestamp()) if duration_days > 0 else 0
+        payload: Dict[str, Any] = {
+            "status": "active",
+            "data_limit": data_limit_bytes,
+            "expire": expire_ts,
+        }
+        return await self._request("PUT", f"/api/user/{username}", json=payload)
+
+    async def set_next_plan(
+        self,
+        username: str,
+        data_limit_gb: int,
+        duration_days: int,
+        template_id: Optional[int] = None,
+        add_remaining_traffic: bool = False,
+    ) -> Dict[str, Any]:
+        data_limit_bytes = int(data_limit_gb) * (1024 ** 3) if data_limit_gb > 0 else 0
+        next_plan_obj: Dict[str, Any] = {
+            "data_limit": data_limit_bytes,
+            "expire": int(duration_days) * 86400 if duration_days > 0 else 0,
+            "add_remaining_traffic": add_remaining_traffic,
+        }
+        if template_id is not None:
+            next_plan_obj["user_template_id"] = template_id
+
+        payload = {"next_plan": next_plan_obj}
+        return await self._request("PUT", f"/api/user/{username}", json=payload)
+
+    def build_subscription_url(self, user_data: Dict[str, Any]) -> str:
+        sub = user_data.get("subscription_url") or ""
+        if sub.startswith("http://") or sub.startswith("https://"):
+            return sub
+        if sub:
+            return f"{self.base_url}/{sub.lstrip('/')}"
+        return ""

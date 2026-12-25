@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% block title %}مشتریان — پینترا بات{% endblock %}
+{% block content %}
+<div class="topbar">
+  <h1>👥 مدیریت مشتریان و سرویس‌ها</h1>
+  <form method="get" action="{{ admin_path }}/customers" class="row-inline">
+    <input type="text" name="q" value="{{ q }}" placeholder="جستجو نام یا موبایل..." style="width:240px;">
+    <button class="btn" type="submit">🔍 جستجو</button>
+  </form>
+</div>
+
+<div class="card">
+  <h2>➕ افزودن عضو ریشه (نفر اول) یا پیش‌ثبت‌نام مشتری</h2>
+  <p style="font-size:13px;color:var(--muted);margin-top:0;">
+    کاربرانی که اینجا ثبت شوند، به محض استارت زدن ربات و ارسال شماره موبایل، بدون نیاز به معرف وارد می‌شوند و بقیه می‌توانند با شماره آن‌ها دعوت شوند.
+  </p>
+  <form method="post" action="{{ admin_path }}/customers/add" class="row-inline">
+    <input type="text" name="full_name" placeholder="نام و نام خانوادگی" style="flex:1;min-width:170px;" required>
+    <input type="text" name="mobile" placeholder="موبایل (0912...)" style="flex:1;min-width:150px;" required>
+    <input type="text" name="referrer_mobile" placeholder="موبایل معرف (خالی = ریشه)" style="flex:1;min-width:170px;">
+    <label style="margin:0;white-space:nowrap;"><input type="checkbox" name="is_root" style="width:auto;" checked> ریشه (نفر اول)</label>
+    <button class="btn" type="submit">➕ ثبت عضو</button>
+  </form>
+</div>
+
+<div class="card">
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>نام و موبایل</th>
+          <th>معرف</th>
+          <th>سرویس‌های پاسارگارد</th>
+          <th>کیف پول</th>
+          <th>وضعیت</th>
+          <th>عملیات</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for c in customers %}
+        <tr>
+          <td>
+            <b>{{ c.full_name }}</b>
+            {% if c.is_root %}<span class="badge b-info">ریشه</span>{% endif %}
+            <br><span class="ltr" style="color:var(--muted);">{{ c.mobile or '—' }}</span>
+            {% if c.telegram_id %}<br><small style="color:var(--muted);">TG: {{ c.telegram_id }}</small>{% endif %}
+          </td>
+          <td>
+            {% if c.referred_by_id and c.referred_by_id in all_custs %}
+              {{ all_custs[c.referred_by_id].full_name }}<br>
+              <span class="ltr" style="color:var(--muted);">{{ all_custs[c.referred_by_id].mobile }}</span>
+            {% else %}
+              <span style="color:var(--muted);">نفر اول (ریشه)</span>
+            {% endif %}
+          </td>
+          <td>
+            {% for acc in acc_by_cust.get(c.id, []) %}
+              <span class="badge b-info ltr" style="margin:2px;">{{ acc.pasarguard_username }}</span>
+            {% else %}
+              <span style="color:var(--muted);">—</span>
+            {% endfor %}
+            <form method="post" action="{{ admin_path }}/customers/{{ c.id }}/link-vpn" class="row-inline" style="margin-top:6px;">
+              <input type="text" name="pasarguard_username" placeholder="اتصال یوزرنیم..." style="width:130px;padding:4px 8px;font-size:12px;">
+              <button class="btn btn-sm btn-ghost" type="submit">لینک</button>
+            </form>
+          </td>
+          <td>
+            <form method="post" action="{{ admin_path }}/customers/{{ c.id }}/wallet" class="row-inline">
+              <input type="number" name="wallet_balance" value="{{ c.wallet_balance }}" style="width:100px;padding:4px 8px;font-size:12px;">
+              <button class="btn btn-sm btn-ghost" type="submit">ذخیره</button>
+            </form>
+          </td>
+          <td>
+            {% if c.is_banned %}<span class="badge b-err">مسدود</span>
+            {% elif c.is_approved %}<span class="badge b-ok">تاییدشده</span>
+            {% else %}<span class="badge b-warn">در انتظار</span>{% endif %}
+          </td>
+          <td class="row-inline">
+            <a class="btn btn-sm btn-ghost" href="{{ admin_path }}/tree?lookup={{ c.mobile or c.full_name }}">🌳 مسیر درخت</a>
+            <form method="post" action="{{ admin_path }}/customers/{{ c.id }}/ban">
+              <button class="btn btn-sm btn-danger" type="submit">{{ 'رفع مسدودی' if c.is_banned else 'مسدود' }}</button>
+            </form>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6" style="color:var(--muted);">کاربری یافت نشد.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

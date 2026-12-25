@@ -1,0 +1,118 @@
+from __future__ import annotations
+
+from typing import List, Optional
+
+from aiogram.types import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    KeyboardButton,
+    ReplyKeyboardMarkup,
+)
+
+from app.db.models import Plan
+from app.utils import format_tomans
+
+# Main ReplyKeyboard labels (matching the user's reference layout)
+BTN_ACCOUNT = "👤 حساب کاربری"
+BTN_SERVICES = "🔋 سرویس‌ها"
+BTN_PLANS = "📣 تعرفه‌ها"
+BTN_FREE_CREDIT = "🎁 اعتبار رایگان"
+BTN_SUPPORT = "💬 پشتیبانی"
+BTN_FREE_TEST = "⌛ تست رایگان"
+BTN_GUIDE = "📚 راهنما"
+BTN_CANCEL = "❌ انصراف"
+
+
+def main_menu_keyboard() -> ReplyKeyboardMarkup:
+    return ReplyKeyboardMarkup(
+        keyboard=[
+            [KeyboardButton(text=BTN_SERVICES), KeyboardButton(text=BTN_ACCOUNT)],
+            [
+                KeyboardButton(text=BTN_SUPPORT),
+                KeyboardButton(text=BTN_FREE_CREDIT),
+                KeyboardButton(text=BTN_PLANS),
+            ],
+            [KeyboardButton(text=BTN_GUIDE), KeyboardButton(text=BTN_FREE_TEST)],
+        ],
+        resize_keyboard=True,
+        input_field_placeholder="از منوی زیر انتخاب کنید...",
+    )
+
+
+def contact_request_keyboard() -> ReplyKeyboardMarkup:
+    return ReplyKeyboardMarkup(
+        keyboard=[
+            [KeyboardButton(text="📱 ارسال شماره موبایل من", request_contact=True)],
+        ],
+        resize_keyboard=True,
+        one_time_keyboard=True,
+    )
+
+
+def cancel_keyboard() -> ReplyKeyboardMarkup:
+    return ReplyKeyboardMarkup(
+        keyboard=[[KeyboardButton(text=BTN_CANCEL)]],
+        resize_keyboard=True,
+    )
+
+
+def account_inline_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="🧾 تاریخچه سفارش‌ها و فاکتورها", callback_data="history:0")],
+            [InlineKeyboardButton(text="🔗 اتصال سرویس فعلی (پاسارگارد)", callback_data="link_account")],
+        ]
+    )
+
+
+def plans_inline_keyboard(
+    plans: List[Plan],
+    custom_enabled: bool,
+    mode: str = "new",
+    target_username: str = "",
+) -> InlineKeyboardMarkup:
+    """
+    mode: 'new' | 'renew_now' | 'next_plan'
+    """
+    rows: List[List[InlineKeyboardButton]] = []
+    for p in plans:
+        gb_label = "نامحدود" if p.data_limit_gb <= 0 else f"{p.data_limit_gb}GB"
+        text = f"📦 {p.title} ({gb_label} / {p.duration_days} روز) — {format_tomans(p.price_tomans)}"
+        cb = f"buy_plan:{mode}:{p.id}:{target_username}"
+        rows.append([InlineKeyboardButton(text=text, callback_data=cb)])
+
+    if custom_enabled:
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text="🎛 ساخت پلن دلخواه (گیگی / روزی)",
+                    callback_data=f"custom_plan:{mode}:{target_username}",
+                )
+            ]
+        )
+
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def service_actions_keyboard(username: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="🔗 لینک و QR", callback_data=f"svc_qr:{username}"),
+                InlineKeyboardButton(text="🔄 بروزرسانی وضعیت", callback_data=f"svc_refresh:{username}"),
+            ],
+            [
+                InlineKeyboardButton(text="♻️ تمدید فوری", callback_data=f"svc_renew:{username}"),
+                InlineKeyboardButton(text="⏭ رزرو پلن بعدی", callback_data=f"svc_next:{username}"),
+            ],
+        ]
+    )
+
+
+def payment_link_keyboard(payment_url: str, invoice_code: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="💳 ورود به درگاه پرداخت آنلاین", url=payment_url)],
+            [InlineKeyboardButton(text="🧾 مشاهده وضعیت فاکتور", callback_data=f"inv_view:{invoice_code}")],
+        ]
+    )

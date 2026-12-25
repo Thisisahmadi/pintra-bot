@@ -1,0 +1,346 @@
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.config import reset_settings_cache
+from app.db.database import dispose_engine, get_session_factory, init_db
+from app.db.models import CustomPlanConfig, Customer, Invoice, Order, VpnAccount
+from app.main import create_app
+from app.services.backup import create_backup_file, restore_from_bytes
+from app.services.monitor import check_all_accounts_for_next_plan
+from app.services.novinopay import PaymentVerifyResult
+from app.services.pricing import CustomPlanValidationError, calculate_custom_plan_price
+from app.services.referral import build_referral_tree, get_ancestry_chain
+from app.utils import generate_referral_code, hash_password, normalize_mobile, verify_password
+
+
+class FakeBot:
+    def __init__(self) -> None:
+        self.sent: List[tuple[int, str]] = []
+
+    async def send_message(self, chat_id: int, text: str, **kwargs: Any) -> None:
+        self.sent.append((chat_id, text))
+
+
+class FakePasarGuardClient:
+    def __init__(self, users: Optional[Dict[str, Dict[str, Any]]] = None) -> None:
+        self.users: Dict[str, Dict[str, Any]] = users or {}
+        self.created: List[str] = []
+
+    async def get_user(self, username: str) -> Optional[Dict[str, Any]]:
+        return self.users.get(username)
+
+    async def create_user(self, username: str, data_limit_gb: int, duration_days: int, **kwargs: Any) -> Dict[str, Any]:
+        self.created.append(username)
+        u = {
+            "username": username,
+            "status": "active",
+            "data_limit": data_limit_gb * (1024 ** 3),
+            "used_traffic": 0,
+            "expire": 1800000000,
+            "subscription_url": f"https://sub.example.com/{username}",
+            "next_plan": None,
+        }
+        self.users[username] = u
+        return u
+
+    def build_subscription_url(self, user_data: Dict[str, Any]) -> str:
+        return str(user_data.get("subscription_url") or "")
+
+
+class FakeNovinoPayClient:
+    async def verify_payment(self, authority: str, amount_rials: int) -> PaymentVerifyResult:
+        return PaymentVerifyResult(
+            success=True,
+            ref_id="REF-998877",
+            card_pan="6037-99**-****-1234",
+            status_code="100",
+            message="OK",
+        )
+
+
+@pytest.fixture
+async def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    db_file = tmp_path / "test_pintra.db"
+    pw_hash = hash_password("SuperSecret123")
+    monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{db_file}")
+    monkeypatch.setenv("ADMIN_USERNAME", "admin")
+    monkeypatch.setenv("ADMIN_PASSWORD_HASH", pw_hash)
+    monkeypatch.setenv("SESSION_SECRET", "test-session-secret-xyz")
+    monkeypatch.setenv("COOKIE_SECURE", "false")
+    monkeypatch.setenv("ADMIN_PATH", "/admin")
+    monkeypatch.setenv("BOT_TOKEN", "")
+    reset_settings_cache()
+    await dispose_engine()
+    await init_db()
+    yield db_file
+    await dispose_engine()
+    reset_settings_cache()
+
+
+def test_mobile_and_password_utils():
+    assert normalize_mobile("۰۹۱۲۳۴۵۶۷۸۹") == "09123456789"
+    assert normalize_mobile("+98 912 345 6789") == "09123456789"
+    assert normalize_mobile("00989351112233") == "09351112233"
+    assert normalize_mobile("9120001122") == "09120001122"
+    assert normalize_mobile("12345") is None
+
+    h = hash_password("MyP@ss2026")
+    assert verify_password("MyP@ss2026", h) is True
+    assert verify_password("wrong", h) is False
+
+
+def test_custom_plan_pricing():
+    cfg = CustomPlanConfig(
+        id=1,
+        enabled=True,
+        price_per_gb=15000,
+        price_per_day=3000,
+        base_price=10000,
+        min_gb=5,
+        max_gb=500,
+        min_days=7,
+        max_days=365,
+    )
+    bd = calculate_custom_plan_price(cfg, gb=20, days=30)
+    assert bd.gb_cost == 300_000
+    assert bd.days_cost == 90_000
+    assert bd.total_tomans == 400_000
+
+    with pytest.raises(CustomPlanValidationError):
+        calculate_custom_plan_price(cfg, gb=2, days=30)
+    with pytest.raises(CustomPlanValidationError):
+        calculate_custom_plan_price(cfg, gb=20, days=3)
+
+
+async def test_referral_tree_and_ancestry_chain(isolated_env: Path):
+    factory = get_session_factory()
+    async with factory() as session:
+        root = Customer(
+            full_name="ریشه اول",
+            mobile="09120000001",
+            is_root=True,
+            is_approved=True,
+            referral_code=generate_referral_code(),
+        )
+        session.add(root)
+        await session.flush()
+
+        lvl2 = Customer(
+            full_name="نفر دوم",
+            mobile="09120000002",
+            referred_by_id=root.id,
+            is_approved=True,
+            referral_code=generate_referral_code(),
+        )
+        session.add(lvl2)
+        await session.flush()
+
+        lvl3 = Customer(
+            full_name="نفر سوم",
+            mobile="09120000003",
+            referred_by_id=lvl2.id,
+            is_approved=True,
+            referral_code=generate_referral_code(),
+        )
+        session.add(lvl3)
+        await session.commit()
+
+        chain = await get_ancestry_chain(session, lvl3.id)
+        assert [c.mobile for c in chain] == ["09120000001", "09120000002", "09120000003"]
+
+        tree = await build_referral_tree(session)
+        assert len(tree) == 1
+        assert tree[0]["mobile"] == "09120000001"
+        assert tree[0]["direct_count"] == 1
+        assert tree[0]["total_descendants"] == 2
+        assert tree[0]["children"][0]["children"][0]["mobile"] == "09120000003"
+
+
+async def test_next_plan_monitor_notifies_once(isolated_env: Path):
+    factory = get_session_factory()
+    bot = FakeBot()
+    async with factory() as session:
+        c = Customer(
+            telegram_id=555001,
+            full_name="تست نوتیف",
+            mobile="09121112233",
+            is_approved=True,
+            referral_code=generate_referral_code(),
+        )
+        session.add(c)
+        await session.flush()
+        acc = VpnAccount(
+            customer_id=c.id,
+            pasarguard_username="user_np_1",
+            last_status="active",
+            last_expire="1700000000",
+            last_data_limit=50 * (1024 ** 3),
+            last_used_traffic=48 * (1024 ** 3),
+            had_next_plan=True,
+        )
+        session.add(acc)
+        await session.commit()
+
+        # Simulate PasarGuard after next_plan activated (next_plan is now None, expire extended, traffic reset)
+        pg = FakePasarGuardClient(
+            users={
+                "user_np_1": {
+                    "username": "user_np_1",
+                    "status": "active",
+                    "expire": 1702592000,
+                    "data_limit": 100 * (1024 ** 3),
+                    "used_traffic": 0,
+                    "next_plan": None,
+                    "subscription_url": "https://sub.example.com/user_np_1",
+                }
+            }
+        )
+
+        sent_1 = await check_all_accounts_for_next_plan(session, pg, bot=bot)
+        assert sent_1 == 1
+        assert len(bot.sent) == 1
+        assert "پلن بعدی سرویس شما فعال شد" in bot.sent[0][1]
+
+        # Second poll must NOT double-notify
+        sent_2 = await check_all_accounts_for_next_plan(session, pg, bot=bot)
+        assert sent_2 == 0
+        assert len(bot.sent) == 1
+
+
+async def test_backup_and_restore(isolated_env: Path, tmp_path: Path):
+    factory = get_session_factory()
+    async with factory() as session:
+        session.add(
+            Customer(
+                full_name="کاربر بکاپ",
+                mobile="09129998877",
+                is_root=True,
+                is_approved=True,
+                referral_code=generate_referral_code(),
+            )
+        )
+        await session.commit()
+
+    gz_path = await create_backup_file(db_path=isolated_env, backup_dir=tmp_path / "bkp")
+    assert gz_path.exists()
+    gz_bytes = gz_path.read_bytes()
+
+    # Add another customer after backup
+    async with factory() as session:
+        session.add(
+            Customer(
+                full_name="کاربر بعد از بکاپ",
+                mobile="09129990000",
+                is_approved=True,
+                referral_code=generate_referral_code(),
+            )
+        )
+        await session.commit()
+
+    # Restore backup -> second customer should disappear, first customer remains
+    ok, msg = await restore_from_bytes(gz_bytes, filename=gz_path.name, db_path=isolated_env)
+    assert ok is True, msg
+
+    factory2 = get_session_factory()
+    async with factory2() as session:
+        from sqlalchemy import select
+        mobiles = [c.mobile for c in (await session.execute(select(Customer))).scalars().all()]
+        assert "09129998877" in mobiles
+        assert "09129990000" not in mobiles
+
+    # Invalid file must be rejected
+    ok_bad, _ = await restore_from_bytes(b"not a sqlite db", filename="bad.db", db_path=isolated_env)
+    assert ok_bad is False
+
+
+async def test_novinopay_callback_and_admin_auth(isolated_env: Path):
+    factory = get_session_factory()
+    async with factory() as session:
+        ref = Customer(
+            telegram_id=1001,
+            full_name="معرف",
+            mobile="09127770001",
+            is_root=True,
+            is_approved=True,
+            referral_code=generate_referral_code(),
+        )
+        session.add(ref)
+        await session.flush()
+
+        buyer = Customer(
+            telegram_id=1002,
+            full_name="خریدار",
+            mobile="09127770002",
+            referred_by_id=ref.id,
+            is_approved=True,
+            referral_code=generate_referral_code(),
+        )
+        session.add(buyer)
+        await session.flush()
+
+        order = Order(
+            customer_id=buyer.id,
+            order_type="new",
+            plan_title="پلن تست ۱ ماهه",
+            data_limit_gb=50,
+            duration_days=30,
+            total_tomans=180_000,
+            payable_tomans=180_000,
+            status="pending",
+        )
+        session.add(order)
+        await session.flush()
+
+        inv = Invoice(
+            order_id=order.id,
+            invoice_code="PNT-1405-TEST1",
+            authority="AUTH-TEST-12345",
+            amount_tomans=180_000,
+            amount_rials=1_800_000,
+            status="pending",
+        )
+        session.add(inv)
+        await session.commit()
+
+    app = create_app(start_background=False)
+    with TestClient(app) as client:
+        fake_bot = FakeBot()
+        fake_pg = FakePasarGuardClient()
+        app.state.bot = fake_bot
+        app.state.pg_client = fake_pg
+        app.state.novino_client = FakeNovinoPayClient()
+
+        # 1. NovinoPay callback triggers verification + PasarGuard user creation + invoice msg
+        r = client.get("/pay/callback?Authority=AUTH-TEST-12345&PaymentStatus=OK")
+        assert r.status_code == 200
+        assert "پرداخت با موفقیت انجام شد" in r.text
+        assert "REF-998877" in r.text
+        assert len(fake_pg.created) == 1
+
+        # 2. Idempotent repeat callback does NOT create a second PasarGuard user
+        r2 = client.get("/pay/callback?Authority=AUTH-TEST-12345&PaymentStatus=OK")
+        assert r2.status_code == 200
+        assert len(fake_pg.created) == 1
+
+        # 3. Admin Panel requires login
+        r_unauth = client.get("/admin", follow_redirects=False)
+        assert r_unauth.status_code == 303
+        assert "/admin/login" in r_unauth.headers["location"]
+
+        # 4. Admin login + access Referral Tree lookup
+        r_login = client.post(
+            "/admin/login",
+            data={"username": "admin", "password": "SuperSecret123"},
+            follow_redirects=False,
+        )
+        assert r_login.status_code == 303
+        r_tree = client.get("/admin/tree?lookup=09127770002")
+        assert r_tree.status_code == 200
+        assert "09127770001" in r_tree.text
+        assert "09127770002" in r_tree.text

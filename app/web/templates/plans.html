@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+{% block title %}پلن‌ها و تعرفه دلخواه — پینترا بات{% endblock %}
+{% block content %}
+<div class="topbar">
+  <h1>📦 مدیریت پلن‌ها و تعرفه دلخواه</h1>
+  <form method="post" action="{{ admin_path }}/plans/import-pasarguard">
+    <button class="btn btn-ok" type="submit">⬇️ ایمپورت قالب‌ها از پاسارگارد</button>
+  </form>
+</div>
+
+<div class="grid grid-2">
+  <div class="card">
+    <h2>🎛 تنظیمات پلن دلخواه (گیگی / روزی)</h2>
+    <form method="post" action="{{ admin_path }}/plans/custom">
+      <div class="field">
+        <label><input type="checkbox" name="enabled" style="width:auto;" {% if custom_cfg and custom_cfg.enabled %}checked{% endif %}> فعال بودن ساخت پلن دلخواه در ربات</label>
+      </div>
+      <div class="grid grid-2">
+        <div class="field">
+          <label>قیمت هر گیگابایت (تومان)</label>
+          <input type="number" name="price_per_gb" value="{{ custom_cfg.price_per_gb if custom_cfg else 15000 }}" required>
+        </div>
+        <div class="field">
+          <label>قیمت هر روز (تومان)</label>
+          <input type="number" name="price_per_day" value="{{ custom_cfg.price_per_day if custom_cfg else 3000 }}" required>
+        </div>
+        <div class="field">
+          <label>هزینه پایه (اختیاری - تومان)</label>
+          <input type="number" name="base_price" value="{{ custom_cfg.base_price if custom_cfg else 0 }}">
+        </div>
+        <div class="field">
+          <label>Group IDs پاسارگارد (با کاما)</label>
+          <input type="text" name="default_group_ids" value="{{ custom_cfg.default_group_ids if custom_cfg else '' }}" placeholder="مثلاً 1,2">
+        </div>
+        <div class="field">
+          <label>حداقل گیگ</label>
+          <input type="number" name="min_gb" value="{{ custom_cfg.min_gb if custom_cfg else 5 }}">
+        </div>
+        <div class="field">
+          <label>حداکثر گیگ</label>
+          <input type="number" name="max_gb" value="{{ custom_cfg.max_gb if custom_cfg else 500 }}">
+        </div>
+        <div class="field">
+          <label>حداقل روز</label>
+          <input type="number" name="min_days" value="{{ custom_cfg.min_days if custom_cfg else 7 }}">
+        </div>
+        <div class="field">
+          <label>حداکثر روز</label>
+          <input type="number" name="max_days" value="{{ custom_cfg.max_days if custom_cfg else 365 }}">
+        </div>
+      </div>
+      <button class="btn" type="submit">💾 ذخیره تعرفه پلن دلخواه</button>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2>➕ افزودن پلن ثابت جدید</h2>
+    <form method="post" action="{{ admin_path }}/plans/create">
+      <div class="field">
+        <label>عنوان پلن</label>
+        <input type="text" name="title" placeholder="مثلاً ۱ ماهه ۵۰ گیگ" required>
+      </div>
+      <div class="grid grid-2">
+        <div class="field">
+          <label>حجم (گیگابایت — 0 = نامحدود)</label>
+          <input type="number" name="data_limit_gb" value="50" required>
+        </div>
+        <div class="field">
+          <label>مدت (روز)</label>
+          <input type="number" name="duration_days" value="30" required>
+        </div>
+        <div class="field">
+          <label>قیمت (تومان)</label>
+          <input type="number" name="price_tomans" value="180000" required>
+        </div>
+        <div class="field">
+          <label>ترتیب نمایش</label>
+          <input type="number" name="sort_order" value="0">
+        </div>
+        <div class="field">
+          <label>Group IDs پاسارگارد (اختیاری)</label>
+          <input type="text" name="pasarguard_group_ids" placeholder="مثلاً 1,2">
+        </div>
+        <div class="field">
+          <label>Template ID پاسارگارد (اختیاری)</label>
+          <input type="text" name="pasarguard_template_id" placeholder="مثلاً 3">
+        </div>
+      </div>
+      <button class="btn" type="submit">➕ افزودن پلن</button>
+    </form>
+  </div>
+</div>
+
+<div class="card">
+  <h2>📋 لیست پلن‌های ثابت</h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>عنوان</th><th>حجم</th><th>مدت</th><th>قیمت</th><th>قالب/گروه</th><th>وضعیت</th><th>عملیات</th></tr>
+      </thead>
+      <tbody>
+        {% for p in plans %}
+        <tr>
+          <td><b>{{ p.title }}</b></td>
+          <td>{{ 'نامحدود' if p.data_limit_gb <= 0 else p.data_limit_gb ~ ' گیگ' }}</td>
+          <td>{{ p.duration_days }} روز</td>
+          <td>{{ format_tomans(p.price_tomans) }}</td>
+          <td><span class="ltr">tpl:{{ p.pasarguard_template_id or '-' }} | grp:{{ p.pasarguard_group_ids or '-' }}</span></td>
+          <td>{% if p.is_active %}<span class="badge b-ok">فعال</span>{% else %}<span class="badge b-warn">غیرفعال</span>{% endif %}</td>
+          <td class="row-inline">
+            <form method="post" action="{{ admin_path }}/plans/{{ p.id }}/toggle">
+              <button class="btn btn-sm btn-ghost" type="submit">{{ 'غیرفعال' if p.is_active else 'فعال' }}</button>
+            </form>
+            <form method="post" action="{{ admin_path }}/plans/{{ p.id }}/delete" onsubmit="return confirm('حذف شود؟')">
+              <button class="btn btn-sm btn-danger" type="submit">حذف</button>
+            </form>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="7" style="color:var(--muted);">هنوز پلنی تعریف نشده است.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,649 @@
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+from typing import Optional
+
+from fastapi import APIRouter, File, Form, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from fastapi.templating import Jinja2Templates
+from sqlalchemy import desc, func, or_, select
+
+from app.config import get_settings
+from app.db.database import get_all_settings, get_session_factory, set_setting
+from app.db.models import CustomPlanConfig, Customer, Invoice, NotificationLog, Order, Plan, VpnAccount
+from app.services.backup import create_backup_file, restore_from_bytes, send_backup_to_telegram
+from app.services.monitor import check_all_accounts_for_next_plan
+from app.services.orders import fulfill_paid_order
+from app.services.pasarguard import PasarGuardClient
+from app.services.referral import build_referral_tree, find_referrer_by_mobile, get_ancestry_chain
+from app.utils import format_tomans, generate_referral_code, normalize_mobile, to_jalali_str
+from app.web.auth import (
+    SESSION_COOKIE_NAME,
+    SESSION_MAX_AGE,
+    check_admin_credentials,
+    clear_failed_logins,
+    create_session_token,
+    get_client_ip,
+    is_rate_limited,
+    record_failed_login,
+    require_admin_redirect,
+)
+
+logger = logging.getLogger(__name__)
+templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
+templates.env.globals["format_tomans"] = format_tomans
+templates.env.globals["to_jalali"] = to_jalali_str
+
+
+def build_admin_router(prefix: str = "/admin") -> APIRouter:
+    router = APIRouter(prefix=prefix)
+
+    def _ctx(request: Request, active: str, **extra):
+        return {
+            "admin_path": prefix,
+            "active": active,
+            "flash": request.query_params.get("msg", ""),
+            "flash_err": request.query_params.get("err", ""),
+            **extra,
+        }
+
+    # --- Auth ---
+    @router.get("/login", response_class=HTMLResponse)
+    async def login_page(request: Request):
+        return templates.TemplateResponse(
+            request, "login.html", {"admin_path": prefix, "error": ""}
+        )
+
+    @router.post("/login", response_class=HTMLResponse)
+    async def login_submit(
+        request: Request,
+        username: str = Form(...),
+        password: str = Form(...),
+    ):
+        ip = get_client_ip(request)
+        if is_rate_limited(ip):
+            return templates.TemplateResponse(
+                request,
+                "login.html",
+                {"admin_path": prefix, "error": "تعداد تلاش‌های ناموفق زیاد است. ۱۰ دقیقه دیگر امتحان کنید."},
+                status_code=429,
+            )
+
+        if not check_admin_credentials(username.strip(), password):
+            record_failed_login(ip)
+            return templates.TemplateResponse(
+                request,
+                "login.html",
+                {"admin_path": prefix, "error": "نام کاربری یا رمز عبور اشتباه است."},
+                status_code=401,
+            )
+
+        clear_failed_logins(ip)
+        token = create_session_token(username.strip())
+        resp = RedirectResponse(url=f"{prefix}", status_code=303)
+        resp.set_cookie(
+            key=SESSION_COOKIE_NAME,
+            value=token,
+            max_age=SESSION_MAX_AGE,
+            httponly=True,
+            secure=get_settings().cookie_secure,
+            samesite="lax",
+        )
+        return resp
+
+    @router.post("/logout")
+    async def logout():
+        resp = RedirectResponse(url=f"{prefix}/login", status_code=303)
+        resp.delete_cookie(SESSION_COOKIE_NAME)
+        return resp
+
+    # --- Dashboard ---
+    @router.get("", response_class=HTMLResponse)
+    @router.get("/", response_class=HTMLResponse)
+    async def dashboard(request: Request):
+        redir = require_admin_redirect(request)
+        if redir:
+            return redir
+
+        factory = get_session_factory()
+        async with factory() as session:
+            total_customers = (await session.execute(select(func.count(Customer.id)))).scalar_one()
+            total_accounts = (await session.execute(select(func.count(VpnAccount.id)))).scalar_one()
+            total_orders = (
+                await session.execute(
+                    select(func.count(Order.id)).where(Order.status.in_(["paid", "provisioned"]))
+                )
+            ).scalar_one()
+            total_revenue = int(
+                (
+                    await session.execute(
+                        select(func.coalesce(func.sum(Order.total_tomans), 0)).where(
+                            Order.status.in_(["paid", "provisioned"])
+                        )
+                    )
+                ).scalar_one()
+            )
+            recent_orders = (
+                await session.execute(select(Order).order_by(desc(Order.id)).limit(10))
+            ).scalars().all()
+            recent_notifs = (
+                await session.execute(select(NotificationLog).order_by(desc(NotificationLog.id)).limit(10))
+            ).scalars().all()
+            cust_map = {
+                c.id: c for c in (await session.execute(select(Customer))).scalars().all()
+            }
+
+        return templates.TemplateResponse(
+            request,
+            "dashboard.html",
+            _ctx(
+                request,
+                "dashboard",
+                stats={
+                    "customers": total_customers,
+                    "accounts": total_accounts,
+                    "orders": total_orders,
+                    "revenue": total_revenue,
+                },
+                recent_orders=recent_orders,
+                recent_notifs=recent_notifs,
+                cust_map=cust_map,
+            ),
+        )
+
+    # --- Plans & Custom Plan Pricing ---
+    @router.get("/plans", response_class=HTMLResponse)
+    async def plans_page(request: Request):
+        redir = require_admin_redirect(request)
+        if redir:
+            return redir
+
+        factory = get_session_factory()
+        async with factory() as session:
+            plans = (
+                await session.execute(select(Plan).order_by(Plan.sort_order.asc(), Plan.id.asc()))
+            ).scalars().all()
+            custom_cfg = await session.get(CustomPlanConfig, 1)
+
+        return templates.TemplateResponse(
+            request,
+            "plans.html",
+            _ctx(request, "plans", plans=plans, custom_cfg=custom_cfg),
+        )
+
+    @router.post("/plans/create")
+    async def create_plan(
+        request: Request,
+        title: str = Form(...),
+        data_limit_gb: int = Form(30),
+        duration_days: int = Form(30),
+        price_tomans: int = Form(100000),
+        pasarguard_group_ids: str = Form(""),
+        pasarguard_template_id: str = Form(""),
+        sort_order: int = Form(0),
+    ):
+        redir = require_admin_redirect(request)
+        if redir:
+            return redir
+
+        tpl_id = int(pasarguard_template_id) if pasarguard_template_id.strip().isdigit() else None
+        factory = get_session_factory()
+        async with factory() as session:
+            session.add(
+                Plan(
+                    title=title.strip(),
+                    data_limit_gb=data_limit_gb,
+                    duration_days=duration_days,
+                    price_tomans=price_tomans,
+                    pasarguard_group_ids=pasarguard_group_ids.strip(),
+                    pasarguard_template_id=tpl_id,
+                    sort_order=sort_order,
+                    is_active=True,
+                )
+            )
+            await session.commit()
+        return RedirectResponse(url=f"{prefix}/plans?msg=پلن+جدید+اضافه+شد", status_code=303)
+
+    @router.post("/plans/{plan_id}/toggle")
+    async def toggle_plan(request: Request, plan_id: int):
+        redir = require_admin_redirect(request)
+        if redir:
+            return redir
+        factory = get_session_factory()
+        async with factory() as session:
+            p = await session.get(Plan, plan_id)
+            if p:
+                p.is_active = not p.is_active
+                await session.commit()
+        return RedirectResponse(url=f"{prefix}/plans?msg=وضعیت+پلن+تغییر+کرد", status_code=303)
+
+    @router.post("/plans/{plan_id}/delete")
+    async def delete_plan(request: Request, plan_id: int):
+        redir = require_admin_redirect(request)
+        if redir:
+            return redir
+        factory = get_session_factory()
+        async with factory() as session:
+            p = await session.get(Plan, plan_id)
+            if p:
+                await session.delete(p)
+                await session.commit()
+        return RedirectResponse(url=f"{prefix}/plans?msg=پلن+حذف+شد", status_code=303)
+
+    @router.post("/plans/custom")
+    async def update_custom_plan(
+        request: Request,
+        enabled: Optional[str] = Form(None),
+        price_per_gb: int = Form(15000),
+        price_per_day: int = Form(3000),
+        base_price: int = Form(0),
+        min_gb: int = Form(5),
+        max_gb: int = Form(500),
+        min_days: int = Form(7),
+        max_days: int = Form(365),
+        default_group_ids: str = Form(""),
+    ):
+        redir = require_admin_redirect(request)
+        if redir:
+            return redir
+        factory = get_session_factory()
+        async with factory() as session:
+            cfg = await session.get(CustomPlanConfig, 1)
+            if cfg is None:
+                cfg = CustomPlanConfig(id=1)
+                session.add(cfg)
+            cfg.enabled = enabled == "on"
+            cfg.price_per_gb = max(0, price_per_gb)
+            cfg.price_per_day = max(0, price_per_day)
+            cfg.base_price = max(0, base_price)
+            cfg.min_gb = max(1, min_gb)
+            cfg.max_gb = max(cfg.min_gb, max_gb)
+            cfg.min_days = max(1, min_days)
+            cfg.max_days = max(cfg.min_days, max_days)
+            cfg.default_group_ids = default_group_ids.strip()
+            await session.commit()
+        return RedirectResponse(url=f"{prefix}/plans?msg=تعرفه+پلن+دلخواه+ذخیره+شد", status_code=303)
+
+    @router.post("/plans/import-pasarguard")
+    async def import_pasarguard_templates(request: Request):
+        redir = require_admin_redirect(request)
+        if redir:
+            return redir
+        pg = PasarGuardClient()
+        tpls = await pg.get_user_templates()
+        if not tpls:
+            return RedirectResponse(
+                url=f"{prefix}/plans?err=قالبی+از+پاسارگارد+دریافت+نشد+یا+اتصال+برقرار+نیست",
+                status_code=303,
+            )
+        factory = get_session_factory()
+        added = 0
+        async with factory() as session:
+            for t in tpls:
+                tid = t.get("id")
+                existing = (
+                    await session.execute(select(Plan).where(Plan.pasarguard_template_id == tid))
+                ).scalar_one_or_none()
+                if existing:
+                    continue
+                gb = int((t.get("data_limit") or 0) // (1024 ** 3))
+                days = max(1, int((t.get("expire_duration") or 2592000) // 86400))
+                gids = ",".join(str(g) for g in (t.get("group_ids") or []))
+                session.add(
+                    Plan(
+                        title=t.get("name") or f"Template #{tid}",
+                        data_limit_gb=gb,
+                        duration_days=days,
+                        price_tomans=100000,
+                        pasarguard_template_id=tid,
+                        pasarguard_group_ids=gids,
+                        is_active=False,  # Inactive until admin sets price
+                    )
+                )
+                added += 1
+            await session.commit()
+        return RedirectResponse(
+            url=f"{prefix}/plans?msg={added}+قالب+از+پاسارگارد+ایمپورت+شد+(قیمت+را+تنظیم+و+فعال+کنید)",
+            status_code=303,
+        )
+
+    # --- Customers & Pre-Seed / Root Users ---
+    @router.get("/customers", response_class=HTMLResponse)
+    async def customers_page(request: Request, q: str = ""):
+        redir = require_admin_redirect(request)
+        if redir:
+            return redir
+        factory = get_session_factory()
+        async with factory() as session:
+            stmt = select(Customer).order_by(desc(Customer.id))
+            if q.strip():
+                like = f"%{q.strip()}%"
+                stmt = stmt.where(
+                    or_(
+                        Customer.full_name.ilike(like),
+                        Customer.mobile.ilike(like),
+                        Customer.telegram_username.ilike(like),
+                    )
+                )
+            customers = (await session.execute(stmt.limit(200))).scalars().all()
+            all_custs = {c.id: c for c in (await session.execute(select(Customer))).scalars().all()}
+            accounts = (await session.execute(select(VpnAccount))).scalars().all()
+            acc_by_cust: dict[int, list[VpnAccount]] = {}
+            for a in accounts:
+                acc_by_cust.setdefault(a.customer_id, []).append(a)
+
+        return templates.TemplateResponse(
+            request,
+            "customers.html",
+            _ctx(
+                request,
+                "customers",
+                customers=customers,
+                all_custs=all_custs,
+                acc_by_cust=acc_by_cust,
+                q=q,
+            ),
+        )
+
+    @router.post("/customers/add")
+    async def add_customer(
+        request: Request,
+        full_name: str = Form(...),
+        mobile: str = Form(...),
+        referrer_mobile: str = Form(""),
+        is_root: Optional[str] = Form(None),
+    ):
+        redir = require_admin_redirect(request)
+        if redir:
+            return redir
+        norm = normalize_mobile(mobile)
+        if not norm:
+            return RedirectResponse(url=f"{prefix}/customers?err=شماره+موبایل+معتبر+نیست", status_code=303)
+
+        factory = get_session_factory()
+        async with factory() as session:
+            exists = (
+                await session.execute(select(Customer).where(Customer.mobile == norm))
+            ).scalar_one_or_none()
+            if exists:
+                return RedirectResponse(url=f"{prefix}/customers?err=این+شماره+موبایل+قبلاً+ثبت+شده+است", status_code=303)
+
+            ref_id = None
+            if referrer_mobile.strip():
+                ref = await find_referrer_by_mobile(session, referrer_mobile)
+                if not ref:
+                    return RedirectResponse(url=f"{prefix}/customers?err=شماره+معرف+یافت+نشد", status_code=303)
+                ref_id = ref.id
+
+            session.add(
+                Customer(
+                    full_name=full_name.strip(),
+                    mobile=norm,
+                    referred_by_id=ref_id,
+                    is_root=(is_root == "on") or (ref_id is None),
+                    is_approved=True,
+                    referral_code=generate_referral_code(),
+                )
+            )
+            await session.commit()
+        return RedirectResponse(url=f"{prefix}/customers?msg=کاربر+با+موفقیت+ثبت+شد", status_code=303)
+
+    @router.post("/customers/{cust_id}/link-vpn")
+    async def admin_link_vpn(
+        request: Request,
+        cust_id: int,
+        pasarguard_username: str = Form(...),
+    ):
+        redir = require_admin_redirect(request)
+        if redir:
+            return redir
+        uname = pasarguard_username.strip()
+        if not uname:
+            return RedirectResponse(url=f"{prefix}/customers?err=یوزرنیم+خالی+است", status_code=303)
+        factory = get_session_factory()
+        async with factory() as session:
+            existing = (
+                await session.execute(select(VpnAccount).where(VpnAccount.pasarguard_username == uname))
+            ).scalar_one_or_none()
+            if existing:
+                existing.customer_id = cust_id
+            else:
+                session.add(VpnAccount(customer_id=cust_id, pasarguard_username=uname))
+            await session.commit()
+        return RedirectResponse(url=f"{prefix}/customers?msg=سرویس+{uname}+متصل+شد", status_code=303)
+
+    @router.post("/customers/{cust_id}/wallet")
+    async def admin_adjust_wallet(
+        request: Request,
+        cust_id: int,
+        wallet_balance: int = Form(...),
+    ):
+        redir = require_admin_redirect(request)
+        if redir:
+            return redir
+        factory = get_session_factory()
+        async with factory() as session:
+            c = await session.get(Customer, cust_id)
+            if c:
+                c.wallet_balance = max(0, wallet_balance)
+                await session.commit()
+        return RedirectResponse(url=f"{prefix}/customers?msg=کیف+پول+بروزرسانی+شد", status_code=303)
+
+    @router.post("/customers/{cust_id}/ban")
+    async def admin_toggle_ban(request: Request, cust_id: int):
+        redir = require_admin_redirect(request)
+        if redir:
+            return redir
+        factory = get_session_factory()
+        async with factory() as session:
+            c = await session.get(Customer, cust_id)
+            if c:
+                c.is_banned = not c.is_banned
+                await session.commit()
+        return RedirectResponse(url=f"{prefix}/customers?msg=وضعیت+کاربر+تغییر+کرد", status_code=303)
+
+    # --- Referral Tree (درخت معرف‌ها تا نفر اول) ---
+    @router.get("/tree", response_class=HTMLResponse)
+    async def referral_tree_page(request: Request, lookup: str = ""):
+        redir = require_admin_redirect(request)
+        if redir:
+            return redir
+
+        factory = get_session_factory()
+        async with factory() as session:
+            tree_roots = await build_referral_tree(session)
+            chain = []
+            lookup_target = None
+            if lookup.strip():
+                q = lookup.strip()
+                norm = normalize_mobile(q)
+                stmt = select(Customer).where(
+                    or_(
+                        Customer.mobile == (norm or q),
+                        Customer.full_name.ilike(f"%{q}%"),
+                    )
+                )
+                lookup_target = (await session.execute(stmt)).scalars().first()
+                if lookup_target:
+                    chain = await get_ancestry_chain(session, lookup_target.id)
+
+        return templates.TemplateResponse(
+            request,
+            "tree.html",
+            _ctx(
+                request,
+                "tree",
+                tree_roots=tree_roots,
+                lookup=lookup,
+                lookup_target=lookup_target,
+                chain=chain,
+            ),
+        )
+
+    # --- Orders & Invoices ---
+    @router.get("/orders", response_class=HTMLResponse)
+    async def orders_page(request: Request):
+        redir = require_admin_redirect(request)
+        if redir:
+            return redir
+        factory = get_session_factory()
+        async with factory() as session:
+            orders = (
+                await session.execute(select(Order).order_by(desc(Order.id)).limit(150))
+            ).scalars().all()
+            invoices = {
+                inv.order_id: inv
+                for inv in (await session.execute(select(Invoice))).scalars().all()
+            }
+            cust_map = {
+                c.id: c for c in (await session.execute(select(Customer))).scalars().all()
+            }
+
+        return templates.TemplateResponse(
+            request,
+            "orders.html",
+            _ctx(request, "orders", orders=orders, invoices=invoices, cust_map=cust_map),
+        )
+
+    @router.post("/orders/{order_id}/retry")
+    async def retry_order(request: Request, order_id: int):
+        redir = require_admin_redirect(request)
+        if redir:
+            return redir
+        factory = get_session_factory()
+        async with factory() as session:
+            order = await session.get(Order, order_id)
+            if not order:
+                return RedirectResponse(url=f"{prefix}/orders?err=سفارش+یافت+نشد", status_code=303)
+            inv = (
+                await session.execute(select(Invoice).where(Invoice.order_id == order.id))
+            ).scalar_one_or_none()
+            bot = getattr(request.app.state, "bot", None)
+            ok, msg = await fulfill_paid_order(session, order, inv, bot=bot)
+        if ok:
+            return RedirectResponse(url=f"{prefix}/orders?msg=سفارش+با+موفقیت+فعال+شد", status_code=303)
+        return RedirectResponse(url=f"{prefix}/orders?err={msg[:120]}", status_code=303)
+
+    # --- Backup & Restore ---
+    @router.get("/backup", response_class=HTMLResponse)
+    async def backup_page(request: Request):
+        redir = require_admin_redirect(request)
+        if redir:
+            return redir
+        factory = get_session_factory()
+        async with factory() as session:
+            cfg = await get_all_settings(session)
+        backup_dir = get_settings().sqlite_file_path.parent / "backups"
+        files = []
+        if backup_dir.exists():
+            for f in sorted(backup_dir.glob("*.db.gz"), reverse=True)[:20]:
+                files.append({"name": f.name, "size_kb": round(f.stat().st_size / 1024, 1)})
+        return templates.TemplateResponse(
+            request,
+            "backup.html",
+            _ctx(request, "backup", cfg=cfg, files=files, backup_chat_id=get_settings().backup_chat_id),
+        )
+
+    @router.get("/backup/download")
+    async def download_backup(request: Request):
+        redir = require_admin_redirect(request)
+        if redir:
+            return redir
+        gz_path = await create_backup_file(prefix="manual_download")
+        return FileResponse(path=str(gz_path), filename=gz_path.name, media_type="application/gzip")
+
+    @router.post("/backup/send-telegram")
+    async def backup_send_tg(request: Request):
+        redir = require_admin_redirect(request)
+        if redir:
+            return redir
+        bot = getattr(request.app.state, "bot", None)
+        ok, msg = await send_backup_to_telegram(bot, reason="بکاپ دستی از پنل ادمین")
+        if ok:
+            return RedirectResponse(url=f"{prefix}/backup?msg={msg}", status_code=303)
+        return RedirectResponse(url=f"{prefix}/backup?err={msg}", status_code=303)
+
+    @router.post("/backup/restore")
+    async def backup_restore(request: Request, file: UploadFile = File(...)):
+        redir = require_admin_redirect(request)
+        if redir:
+            return redir
+        raw = await file.read()
+        ok, msg = await restore_from_bytes(raw, filename=file.filename or "backup.db.gz")
+        if ok:
+            return RedirectResponse(url=f"{prefix}/backup?msg={msg}", status_code=303)
+        return RedirectResponse(url=f"{prefix}/backup?err={msg}", status_code=303)
+
+    # --- Settings & Manual Monitor Trigger ---
+    @router.get("/settings", response_class=HTMLResponse)
+    async def settings_page(request: Request):
+        redir = require_admin_redirect(request)
+        if redir:
+            return redir
+        factory = get_session_factory()
+        async with factory() as session:
+            cfg = await get_all_settings(session)
+        return templates.TemplateResponse(
+            request,
+            "settings.html",
+            _ctx(request, "settings", cfg=cfg, env=get_settings()),
+        )
+
+    @router.post("/settings")
+    async def save_settings(
+        request: Request,
+        brand_name: str = Form("پینترا نت (Pintra)"),
+        welcome_text: str = Form(""),
+        support_text: str = Form(""),
+        guide_text: str = Form(""),
+        invite_only_enabled: Optional[str] = Form(None),
+        referral_reward_tomans: str = Form("20000"),
+        free_test_enabled: Optional[str] = Form(None),
+        free_test_gb: str = Form("1"),
+        free_test_hours: str = Form("24"),
+        free_test_group_ids: str = Form(""),
+        backup_enabled: Optional[str] = Form(None),
+        backup_hour: str = Form("3"),
+        backup_minute: str = Form("0"),
+    ):
+        redir = require_admin_redirect(request)
+        if redir:
+            return redir
+        factory = get_session_factory()
+        async with factory() as session:
+            updates = {
+                "brand_name": brand_name.strip(),
+                "welcome_text": welcome_text.strip(),
+                "support_text": support_text.strip(),
+                "guide_text": guide_text.strip(),
+                "invite_only_enabled": "true" if invite_only_enabled == "on" else "false",
+                "referral_reward_tomans": referral_reward_tomans.strip(),
+                "free_test_enabled": "true" if free_test_enabled == "on" else "false",
+                "free_test_gb": free_test_gb.strip(),
+                "free_test_hours": free_test_hours.strip(),
+                "free_test_group_ids": free_test_group_ids.strip(),
+                "backup_enabled": "true" if backup_enabled == "on" else "false",
+                "backup_hour": backup_hour.strip(),
+                "backup_minute": backup_minute.strip(),
+            }
+            for k, v in updates.items():
+                await set_setting(session, k, v)
+        return RedirectResponse(url=f"{prefix}/settings?msg=تنظیمات+ذخیره+شد", status_code=303)
+
+    @router.post("/monitor/run")
+    async def run_monitor_now(request: Request):
+        redir = require_admin_redirect(request)
+        if redir:
+            return redir
+        bot = getattr(request.app.state, "bot", None)
+        pg = getattr(request.app.state, "pg_client", None) or PasarGuardClient()
+        factory = get_session_factory()
+        async with factory() as session:
+            count = await check_all_accounts_for_next_plan(session, pg, bot=bot)
+        return RedirectResponse(
+            url=f"{prefix}?msg=بررسی+انجام+شد+({count}+نوتیف+ارسال+شد)",
+            status_code=303,
+        )
+
+    return router

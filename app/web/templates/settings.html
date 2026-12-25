@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}تنظیمات — پینترا بات{% endblock %}
+{% block content %}
+<div class="topbar">
+  <h1>⚙️ تنظیمات ربات و سیستم</h1>
+</div>
+
+<div class="card">
+  <h2>🔌 وضعیت اتصال‌ها (از فایل .env)</h2>
+  <div class="row-inline" style="gap:20px;font-size:13.5px;">
+    <div>پاسارگارد (آلمان): <span class="ltr">{{ env.pasarguard_url or 'تنظیم نشده' }}</span></div>
+    <div>دامنه عمومی (پشت آروان‌کلود): <span class="ltr">{{ env.public_base_url }}</span></div>
+    <div>کال‌بک نوینوپی: <span class="ltr">{{ env.callback_url }}</span></div>
+    <div>پروکسی نوینوپی: {% if env.novinopay_proxy_url %}<span class="badge b-ok">فعال</span>{% else %}<span class="badge b-warn">مستقیم</span>{% endif %}</div>
+  </div>
+</div>
+
+<div class="card">
+  <form method="post" action="{{ admin_path }}/settings">
+    <div class="grid grid-2">
+      <div class="field">
+        <label>نام برند (در فاکتور و پیام‌ها)</label>
+        <input type="text" name="brand_name" value="{{ cfg.brand_name }}">
+      </div>
+      <div class="field">
+        <label>پاداش معرفی (اولین خرید دوست — تومان)</label>
+        <input type="number" name="referral_reward_tomans" value="{{ cfg.referral_reward_tomans }}">
+      </div>
+    </div>
+
+    <div class="field">
+      <label><input type="checkbox" name="invite_only_enabled" style="width:auto;" {% if cfg.invite_only_enabled == 'true' %}checked{% endif %}> فعال بودن حالت دعوت‌نامه‌ای (Invite-Only با شماره موبایل معرف)</label>
+    </div>
+
+    <div class="field">
+      <label>متن خوش‌آمدگویی ربات</label>
+      <textarea name="welcome_text" rows="4">{{ cfg.welcome_text }}</textarea>
+    </div>
+    <div class="field">
+      <label>متن بخش پشتیبانی</label>
+      <textarea name="support_text" rows="2">{{ cfg.support_text }}</textarea>
+    </div>
+    <div class="field">
+      <label>متن بخش راهنما</label>
+      <textarea name="guide_text" rows="4">{{ cfg.guide_text }}</textarea>
+    </div>
+
+    <hr style="border:none;border-top:1px solid var(--border);margin:18px 0;">
+    <h2>⌛ تنظیمات تست رایگان</h2>
+    <div class="field">
+      <label><input type="checkbox" name="free_test_enabled" style="width:auto;" {% if cfg.free_test_enabled == 'true' %}checked{% endif %}> فعال بودن دکمه تست رایگان</label>
+    </div>
+    <div class="grid grid-4">
+      <div class="field"><label>حجم تست (گیگ)</label><input type="number" name="free_test_gb" value="{{ cfg.free_test_gb }}"></div>
+      <div class="field"><label>مدت تست (ساعت)</label><input type="number" name="free_test_hours" value="{{ cfg.free_test_hours }}"></div>
+      <div class="field"><label>Group IDs تست</label><input type="text" name="free_test_group_ids" value="{{ cfg.free_test_group_ids }}" placeholder="مثلاً 1"></div>
+    </div>
+
+    <hr style="border:none;border-top:1px solid var(--border);margin:18px 0;">
+    <h2>💾 زمان‌بندی بکاپ شبانه به تلگرام</h2>
+    <div class="field">
+      <label><input type="checkbox" name="backup_enabled" style="width:auto;" {% if cfg.backup_enabled == 'true' %}checked{% endif %}> ارسال خودکار بکاپ شبانه به تلگرام</label>
+    </div>
+    <div class="grid grid-4">
+      <div class="field"><label>ساعت (تهران 0-23)</label><input type="number" name="backup_hour" min="0" max="23" value="{{ cfg.backup_hour }}"></div>
+      <div class="field"><label>دقیقه (0-59)</label><input type="number" name="backup_minute" min="0" max="59" value="{{ cfg.backup_minute }}"></div>
+    </div>
+
+    <button class="btn" type="submit">💾 ذخیره تمام تنظیمات</button>
+  </form>
+</div>
+{% endblock %}
