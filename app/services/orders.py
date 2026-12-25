@@ -20,9 +20,10 @@ logger = logging.getLogger(__name__)
 def order_type_label(order_type: str) -> str:
     return {
         "new": "خرید سرویس جدید",
-        "renew_now": "تمدید فوری سرویس",
-        "next_plan": "رزرو پلن بعدی (Next Plan)",
+        "renew_now": "تمدید سرویس",
+        "next_plan": "رزرو پلن بعدی",
         "free_test": "تست رایگان",
+        "wallet_topup": "شارژ کیف پول",
     }.get(order_type, order_type)
 
 
@@ -189,6 +190,26 @@ async def fulfill_paid_order(
 
     sub_url = ""
     try:
+        if order.order_type == "wallet_topup":
+            customer.wallet_balance += int(order.total_tomans)
+            order.status = "provisioned"
+            order.error_message = None
+            await session.commit()
+            if bot and customer.telegram_id:
+                try:
+                    await bot.send_message(
+                        customer.telegram_id,
+                        f"💰 <b>کیف پول شما با موفقیت شارژ شد!</b>\n"
+                        f"━━━━━━━━━━━━━━━━━━━━\n"
+                        f"➕ مبلغ واریزی: <b>{format_tomans(order.total_tomans)}</b>\n"
+                        f"💳 موجودی فعلی کیف پول: <b>{format_tomans(customer.wallet_balance)}</b>\n"
+                        f"🔑 کد پیگیری: <code>{(invoice.ref_id if invoice and invoice.ref_id else '-')}</code>",
+                        parse_mode="HTML",
+                    )
+                except Exception:
+                    pass
+            return True, "کیف پول شما با موفقیت شارژ شد."
+
         if order.order_type == "new":
             username = order.target_username or PasarGuardClient.generate_username("pnt")
             note = f"tg:{customer.telegram_id or ''} | mobile:{customer.mobile or ''} | {customer.full_name}"

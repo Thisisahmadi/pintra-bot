@@ -17,3 +17,7 @@ class CustomPlanStates(StatesGroup):
     waiting_gb = State()
     waiting_days = State()
     confirm = State()
+
+
+class WalletTopupStates(StatesGroup):
+    waiting_amount = State()

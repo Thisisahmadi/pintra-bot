@@ -19,6 +19,7 @@ BTN_SERVICES = "🔋 سرویس‌ها"
 BTN_PLANS = "📣 تعرفه‌ها"
 BTN_HISTORY = "🧾 تاریخچه و فاکتور"
 BTN_ACCOUNT = "👤 حساب کاربری"
+BTN_WALLET = "💰 کیف پول"
 BTN_FREE_CREDIT = "🔥 زیرمجموعه‌گیری"
 BTN_GUIDE = "🔗 راهنمای اتصال"
 BTN_FREE_TEST = "⌛ تست رایگان"
@@ -35,7 +36,11 @@ def main_menu_keyboard() -> ReplyKeyboardMarkup:
                 KeyboardButton(text=BTN_PLANS),
                 KeyboardButton(text=BTN_SERVICES),
             ],
-            [KeyboardButton(text=BTN_FREE_CREDIT), KeyboardButton(text=BTN_ACCOUNT)],
+            [
+                KeyboardButton(text=BTN_FREE_CREDIT),
+                KeyboardButton(text=BTN_WALLET),
+                KeyboardButton(text=BTN_ACCOUNT),
+            ],
             [KeyboardButton(text=BTN_FREE_TEST), KeyboardButton(text=BTN_GUIDE)],
             [KeyboardButton(text=BTN_SUPPORT)],
         ],
@@ -74,6 +79,21 @@ def cancel_keyboard() -> ReplyKeyboardMarkup:
     return ReplyKeyboardMarkup(
         keyboard=[[KeyboardButton(text=BTN_CANCEL)]],
         resize_keyboard=True,
+    )
+
+
+def wallet_inline_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="➕ شارژ ۱۰۰٬۰۰۰ تومان", callback_data="wallet_topup:100000"),
+                InlineKeyboardButton(text="➕ شارژ ۲۰۰٬۰۰۰ تومان", callback_data="wallet_topup:200000"),
+            ],
+            [
+                InlineKeyboardButton(text="➕ شارژ ۵۰۰٬۰۰۰ تومان", callback_data="wallet_topup:500000"),
+                InlineKeyboardButton(text="✏️ مبلغ دلخواه", callback_data="wallet_topup:custom"),
+            ],
+        ]
     )
 
 

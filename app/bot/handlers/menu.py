@@ -27,20 +27,23 @@ from app.bot.keyboards import (
     BTN_HISTORY,
     BTN_SERVICES,
     BTN_SUPPORT,
+    BTN_WALLET,
     account_inline_keyboard,
     cancel_keyboard,
     guide_platforms_keyboard,
     main_menu_keyboard,
+    payment_link_keyboard,
     service_actions_keyboard,
+    wallet_inline_keyboard,
 )
-from app.bot.states import LinkAccountStates
+from app.bot.states import LinkAccountStates, WalletTopupStates
 from app.config import get_settings
 from app.db.database import get_session_factory, get_setting
 from app.db.models import Customer, Invoice, Order, VpnAccount
 from app.services.backup import send_backup_to_telegram
-from app.services.orders import format_invoice_text, order_type_label
+from app.services.orders import create_order_and_payment, format_invoice_text, order_type_label
 from app.services.pasarguard import PasarGuardClient
-from app.utils import format_bytes_gb, format_tomans, hash_password, to_jalali_str, ts_to_jalali_str
+from app.utils import format_bytes_gb, format_tomans, hash_password, normalize_digits, to_jalali_str, ts_to_jalali_str
 
 logger = logging.getLogger(__name__)
 router = Router(name="menu")
@@ -422,6 +425,96 @@ async def cb_invoice_view(cb: CallbackQuery) -> None:
 
     await cb.message.answer(text, parse_mode="HTML")
     await cb.answer()
+
+
+@router.message(F.text == BTN_WALLET)
+async def show_wallet(message: Message, state: FSMContext) -> None:
+    customer = await ensure_approved_or_start_onboarding(message, state)
+    if not customer:
+        return
+    factory = get_session_factory()
+    async with factory() as session:
+        cust = await session.get(Customer, customer.id)
+        assert cust is not None
+    await message.answer(
+        f"💰 <b>کیف پول شما</b>\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"💳 موجودی فعلی: <b>{format_tomans(cust.wallet_balance)}</b>\n\n"
+        f"💡 هنگام خرید یا تمدید سرویس، موجودی کیف پول به صورت خودکار از مبلغ فاکتور کسر می‌شود.\n"
+        f"برای شارژ آنلاین کیف پول یکی از گزینه‌های زیر را انتخاب کنید:",
+        parse_mode="HTML",
+        reply_markup=wallet_inline_keyboard(),
+    )
+
+
+async def _start_wallet_topup(target_msg: Message, tg_id: int, amount_tomans: int) -> None:
+    if amount_tomans < 10_000 or amount_tomans > 50_000_000:
+        await target_msg.answer("⚠️ مبلغ شارژ باید بین ۱۰٬۰۰۰ تا ۵۰٬۰۰۰٬۰۰۰ تومان باشد.")
+        return
+
+    customer = await get_customer_by_tg(tg_id)
+    if not customer or not customer.is_approved:
+        await target_msg.answer("لطفاً ابتدا /start را بزنید.")
+        return
+
+    factory = get_session_factory()
+    async with factory() as session:
+        cust = await session.get(Customer, customer.id)
+        assert cust is not None
+        order, invoice, req_res = await create_order_and_payment(
+            session=session,
+            customer=cust,
+            order_type="wallet_topup",
+            plan_title=f"شارژ کیف پول ({format_tomans(amount_tomans)})",
+            data_limit_gb=0,
+            duration_days=0,
+            total_tomans=amount_tomans,
+            use_wallet=False,
+        )
+
+    if not req_res or not req_res.success:
+        err = req_res.message if req_res else "خطا در اتصال به درگاه پرداخت"
+        await target_msg.answer(f"❌ <b>خطا در ایجاد لینک شارژ:</b>\n{err}", parse_mode="HTML")
+        return
+
+    await target_msg.answer(
+        f"💰 <b>فاکتور شارژ کیف پول ({invoice.invoice_code})</b>\n"
+        f"💳 مبلغ: <b>{format_tomans(amount_tomans)}</b>\n\n"
+        f"⚠️ <b>توجه مهم:</b> لطفاً پیش از ورود به درگاه پرداخت، <b>فیلترشکن (VPN) خود را خاموش کنید</b>.",
+        parse_mode="HTML",
+        reply_markup=payment_link_keyboard(req_res.payment_url, invoice.invoice_code),
+    )
+
+
+@router.callback_query(F.data.startswith("wallet_topup:"))
+async def cb_wallet_topup(cb: CallbackQuery, state: FSMContext) -> None:
+    val = cb.data.split(":", 1)[1]
+    if val == "custom":
+        await state.set_state(WalletTopupStates.waiting_amount)
+        await cb.message.answer(
+            "✏️ لطفاً <b>مبلغ شارژ کیف پول به تومان</b> را وارد کنید (مثلاً <code>300000</code>):",
+            parse_mode="HTML",
+            reply_markup=cancel_keyboard(),
+        )
+        await cb.answer()
+        return
+    await _start_wallet_topup(cb.message, cb.from_user.id, int(val))
+    await cb.answer()
+
+
+@router.message(WalletTopupStates.waiting_amount)
+async def step_wallet_custom_amount(message: Message, state: FSMContext) -> None:
+    raw = normalize_digits((message.text or "").replace(",", "").strip())
+    if not raw.isdigit():
+        await message.answer("⚠️ لطفاً فقط عدد به تومان وارد کنید (مثلاً 250000):")
+        return
+    amount = int(raw)
+    if amount < 10_000 or amount > 50_000_000:
+        await message.answer("⚠️ مبلغ شارژ باید بین ۱۰٬۰۰۰ تا ۵۰٬۰۰۰٬۰۰۰ تومان باشد:")
+        return
+    await state.clear()
+    await _start_wallet_topup(message, message.from_user.id, amount)
+    await message.answer("بازگشت به منوی اصلی:", reply_markup=main_menu_keyboard())
 
 
 @router.message(F.text == BTN_FREE_CREDIT)

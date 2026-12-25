@@ -470,13 +470,42 @@ def build_admin_router(prefix: str = "/admin") -> APIRouter:
         redir = require_admin_redirect(request)
         if redir:
             return redir
+        new_balance = max(0, wallet_balance)
+        tg_id_to_notify = None
+        diff = 0
         factory = get_session_factory()
         async with factory() as session:
             c = await session.get(Customer, cust_id)
             if c:
-                c.wallet_balance = max(0, wallet_balance)
+                old_balance = int(c.wallet_balance or 0)
+                diff = new_balance - old_balance
+                c.wallet_balance = new_balance
+                tg_id_to_notify = c.telegram_id
                 await session.commit()
-        return RedirectResponse(url=f"{prefix}/customers?msg=کیف+پول+بروزرسانی+شد", status_code=303)
+
+        bot = getattr(request.app.state, "bot", None)
+        if bot and tg_id_to_notify and diff != 0:
+            try:
+                if diff > 0:
+                    msg = (
+                        f"💰 <b>کیف پول شما توسط مدیریت شارژ شد!</b>\n"
+                        f"━━━━━━━━━━━━━━━━━━━━\n"
+                        f"➕ مبلغ واریزی: <b>{format_tomans(diff)}</b>\n"
+                        f"💳 موجودی فعلی کیف پول: <b>{format_tomans(new_balance)}</b>\n\n"
+                        f"💡 می‌توانید همین الان از این اعتبار برای خرید یا تمدید سرویس استفاده کنید."
+                    )
+                else:
+                    msg = (
+                        f"💳 <b>تغییر موجودی کیف پول</b>\n"
+                        f"━━━━━━━━━━━━━━━━━━━━\n"
+                        f"➖ مبلغ کسرشده: <b>{format_tomans(abs(diff))}</b>\n"
+                        f"💳 موجودی فعلی کیف پول: <b>{format_tomans(new_balance)}</b>"
+                    )
+                await bot.send_message(tg_id_to_notify, msg, parse_mode="HTML")
+            except Exception as exc:
+                logger.warning("Failed sending wallet notification to %s: %s", tg_id_to_notify, exc)
+
+        return RedirectResponse(url=f"{prefix}/customers?msg=کیف+پول+بروزرسانی+و+به+کاربر+اطلاع+داده+شد", status_code=303)
 
     @router.post("/customers/{cust_id}/ban")
     async def admin_toggle_ban(request: Request, cust_id: int):
