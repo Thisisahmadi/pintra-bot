@@ -5,12 +5,13 @@
     <div>
       <h1 style="margin:0;">👋 سلام {{ customer.full_name }}</h1>
       <div style="font-size:13px;color:var(--muted);margin-top:4px;">
-        📱 موبایل (شماره معرف شما برای دعوت دوستان): <span class="ltr" style="color:var(--accent);">{{ customer.mobile }}</span>
+        📱 شماره معرف شما برای دعوت دوستان: <span class="ltr" style="color:var(--accent);font-weight:700;">{{ customer.mobile }}</span>
       </div>
+      <div style="font-size:12.5px;color:#7dd3fc;margin-top:3px;">♾️ تمامی سرویس‌ها بدون محدودیت تعداد کاربر و دستگاه هستند.</div>
     </div>
     <div class="row">
-      <div style="background:#0f172a;padding:10px 14px;border-radius:10px;border:1px solid var(--border);font-size:13px;">
-        💰 اعتبار کیف پول: <b style="color:#86efac;">{{ format_tomans(customer.wallet_balance) }}</b>
+      <div style="background:rgba(2,6,23,.65);padding:10px 15px;border-radius:12px;border:1px solid var(--border);font-size:13px;">
+        💰 موجودی کیف پول: <b style="color:#6ee7b7;font-size:15px;">{{ format_tomans(customer.wallet_balance) }}</b>
       </div>
       <a class="btn" href="/portal/shop">➕ خرید سرویس جدید</a>
     </div>
@@ -21,19 +22,30 @@
 {% if services %}
 <div class="grid-2">
   {% for s in services %}
+  {% set pct = ((s.used / s.limit) * 100) if s.limit > 0 else 0 %}
+  {% if pct > 100 %}{% set pct = 100 %}{% endif %}
   <div class="card">
     <div class="row" style="justify-content:space-between;margin-bottom:10px;">
-      <b class="ltr" style="font-size:16px;">{{ s.username }}</b>
+      <b class="ltr" style="font-size:16px;color:#fff;">{{ s.username }}</b>
       {% if s.status == 'active' %}<span class="badge b-ok">🟢 فعال</span>
       {% elif s.status == 'limited' %}<span class="badge b-warn">🟠 اتمام حجم</span>
       {% elif s.status == 'expired' %}<span class="badge b-err">🔴 منقضی</span>
       {% else %}<span class="badge b-info">{{ s.status }}</span>{% endif %}
     </div>
-    <div style="font-size:13.5px;line-height:1.9;">
-      📊 مصرف‌شده: <b>{{ format_bytes_gb(s.used) }}</b><br>
-      📦 حجم کل: <b>{{ format_bytes_gb(s.limit) }}</b><br>
-      ⏳ باقی‌مانده: <b>{{ format_bytes_gb(s.remaining) if s.remaining is not none else 'نامحدود' }}</b><br>
-      📅 تاریخ انقضا: <b>{{ ts_to_jalali(s.expire) }}</b>
+
+    {% if s.limit > 0 %}
+    <div class="progress-track">
+      <div class="progress-fill" style="width:{{ pct|round(1) }}%;background:{% if pct > 88 %}linear-gradient(90deg,#f59e0b,#f43f5e){% elif pct > 65 %}linear-gradient(90deg,#38bdf8,#f59e0b){% else %}linear-gradient(90deg,#10b981,#38bdf8){% endif %};"></div>
+    </div>
+    <div class="row" style="justify-content:space-between;font-size:12px;color:var(--muted);margin-bottom:10px;">
+      <span>مصرف: {{ format_bytes_gb(s.used) }}</span>
+      <span>{{ pct|round(0)|int }}% از {{ format_bytes_gb(s.limit) }}</span>
+    </div>
+    {% endif %}
+
+    <div style="font-size:13.5px;line-height:1.95;">
+      ⏳ حجم باقی‌مانده: <b style="color:#fff;">{{ format_bytes_gb(s.remaining) if s.remaining is not none else 'نامحدود' }}</b><br>
+      📅 تاریخ انقضا: <b style="color:#fff;">{{ ts_to_jalali(s.expire) }}</b>
     </div>
 
     {% if s.sub_url %}
@@ -47,13 +59,13 @@
     {% endif %}
 
     <div class="row" style="margin-top:14px;">
-      <a class="btn btn-sm btn-ok" href="/portal/shop?mode=renew_now&target={{ s.username }}">♻️ تمدید سرویس</a>
+      <a class="btn btn-sm btn-ok" style="width:100%;" href="/portal/shop?mode=renew_now&target={{ s.username }}">♻️ تمدید سرویس</a>
     </div>
   </div>
   {% endfor %}
 </div>
 {% else %}
-<div class="card" style="text-align:center;color:var(--muted);">
+<div class="card" style="text-align:center;color:var(--muted);padding:30px;">
   هنوز سرویسی به حساب شما متصل نیست. می‌توانید <a href="/portal/shop">سرویس جدید بخرید</a> یا سرویس قبلی خود را از فرم زیر متصل کنید.
 </div>
 {% endif %}
