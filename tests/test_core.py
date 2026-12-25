@@ -411,3 +411,63 @@ async def test_webhook_secret_protection(isolated_env: Path, monkeypatch: pytest
         )
         assert r_ok.status_code == 200
 
+
+async def test_customer_web_portal_invite_only_and_dashboard(isolated_env: Path):
+    factory = get_session_factory()
+    async with factory() as session:
+        session.add(
+            Customer(
+                full_name="ریشه پورتال",
+                mobile="09128880001",
+                is_root=True,
+                is_approved=True,
+                referral_code=generate_referral_code(),
+            )
+        )
+        await session.commit()
+
+    app = create_app(start_background=False)
+    with TestClient(app) as client:
+        app.state.pg_client = FakePasarGuardClient()
+
+        # 1. Unauthenticated /portal redirects to /portal/login
+        r0 = client.get("/portal", follow_redirects=False)
+        assert r0.status_code == 303
+        assert "/portal/login" in r0.headers["location"]
+
+        # 2. Register with invalid referrer fails
+        r_bad = client.post(
+            "/portal/register",
+            data={
+                "full_name": "کاربر وب",
+                "mobile": "09128880002",
+                "referrer_mobile": "09120009999",
+                "password": "userpass123",
+            },
+        )
+        assert r_bad.status_code == 400
+        assert "ثبت نشده است" in r_bad.text
+
+        # 3. Register with valid referrer succeeds and logs in
+        r_ok = client.post(
+            "/portal/register",
+            data={
+                "full_name": "کاربر وب",
+                "mobile": "09128880002",
+                "referrer_mobile": "09128880001",
+                "password": "userpass123",
+            },
+            follow_redirects=False,
+        )
+        assert r_ok.status_code == 303
+
+        # 4. Access portal dashboard & shop
+        r_dash = client.get("/portal")
+        assert r_dash.status_code == 200
+        assert "کاربر وب" in r_dash.text
+
+        r_shop = client.get("/portal/shop")
+        assert r_shop.status_code == 200
+        assert "ساخت پلن دلخواه" in r_shop.text
+
+

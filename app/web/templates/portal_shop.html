@@ -1,0 +1,81 @@
+{% extends "portal_base.html" %}
+{% block content %}
+<div class="alert alert-warn">
+  ⚠️ <b>توجه مهم:</b> لطفاً پیش از کلیک روی دکمه پرداخت و ورود به درگاه بانکی، <b>فیلترشکن (VPN) خود را خاموش کنید</b>.
+</div>
+
+<div class="card">
+  <h1>🛒 {{ order_type_label(mode) }}</h1>
+  {% if target %}
+    <div style="font-size:14px;">👤 سرویس هدف: <b class="ltr" style="color:var(--accent);">{{ target }}</b></div>
+  {% endif %}
+  {% if customer.wallet_balance > 0 %}
+    <div style="font-size:13px;color:#86efac;margin-top:6px;">🎁 اعتبار کیف پول شما ({{ format_tomans(customer.wallet_balance) }}) به صورت خودکار از مبلغ فاکتور کسر می‌شود.</div>
+  {% endif %}
+</div>
+
+{% if plans %}
+<h2>📦 پلن‌های آماده</h2>
+<div class="grid-2" style="margin-bottom:20px;">
+  {% for p in plans %}
+  <div class="card" style="margin-bottom:0;display:flex;flex-direction:column;justify-content:space-between;">
+    <div>
+      <h2 style="margin-bottom:6px;">{{ p.title }}</h2>
+      <div style="font-size:13.5px;color:var(--muted);margin-bottom:12px;">
+        📊 حجم: <b style="color:#fff;">{{ 'نامحدود' if p.data_limit_gb <= 0 else p.data_limit_gb ~ ' گیگابایت' }}</b>
+        &nbsp;|&nbsp;
+        ⏳ مدت: <b style="color:#fff;">{{ p.duration_days }} روز</b>
+      </div>
+      <div style="font-size:20px;font-weight:800;color:#86efac;margin-bottom:14px;">{{ format_tomans(p.price_tomans) }}</div>
+    </div>
+    <form method="post" action="/portal/shop/buy-plan">
+      <input type="hidden" name="plan_id" value="{{ p.id }}">
+      <input type="hidden" name="mode" value="{{ mode }}">
+      <input type="hidden" name="target" value="{{ target }}">
+      <button class="btn" style="width:100%;" type="submit">💳 انتخاب و پرداخت آنلاین</button>
+    </form>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+
+{% if custom_cfg and custom_cfg.enabled %}
+<div class="card">
+  <h2>🎛 ساخت پلن دلخواه (گیگی / روزی)</h2>
+  <p style="font-size:13px;color:var(--muted);margin-top:0;">
+    تعرفه هر گیگابایت: <b>{{ format_tomans(custom_cfg.price_per_gb) }}</b> |
+    تعرفه هر روز: <b>{{ format_tomans(custom_cfg.price_per_day) }}</b>
+  </p>
+  <form method="post" action="/portal/shop/buy-custom">
+    <input type="hidden" name="mode" value="{{ mode }}">
+    <input type="hidden" name="target" value="{{ target }}">
+    <div class="grid-2">
+      <div class="field">
+        <label>حجم مورد نیاز به گیگابایت ({{ custom_cfg.min_gb }} تا {{ custom_cfg.max_gb }})</label>
+        <input type="number" id="c_gb" name="gb" min="{{ custom_cfg.min_gb }}" max="{{ custom_cfg.max_gb }}" value="{{ custom_cfg.min_gb }}" oninput="calcCustom()" required>
+      </div>
+      <div class="field">
+        <label>مدت زمان به روز ({{ custom_cfg.min_days }} تا {{ custom_cfg.max_days }})</label>
+        <input type="number" id="c_days" name="days" min="{{ custom_cfg.min_days }}" max="{{ custom_cfg.max_days }}" value="30" oninput="calcCustom()" required>
+      </div>
+    </div>
+    <div style="background:#0f172a;border:1px solid var(--border);border-radius:10px;padding:12px 14px;margin-bottom:14px;font-size:15px;">
+      💰 مبلغ قابل پرداخت: <b id="c_total" style="color:#86efac;font-size:18px;">—</b>
+    </div>
+    <button class="btn btn-ok" type="submit">💳 تایید و ورود به درگاه پرداخت آنلاین</button>
+  </form>
+</div>
+<script>
+  const P_GB = {{ custom_cfg.price_per_gb }};
+  const P_DAY = {{ custom_cfg.price_per_day }};
+  const P_BASE = {{ custom_cfg.base_price }};
+  function calcCustom() {
+    const gb = parseInt(document.getElementById('c_gb').value || '0', 10);
+    const days = parseInt(document.getElementById('c_days').value || '0', 10);
+    const total = P_BASE + (gb * P_GB) + (days * P_DAY);
+    document.getElementById('c_total').innerText = total.toLocaleString('fa-IR') + ' تومان';
+  }
+  calcCustom();
+</script>
+{% endif %}
+{% endblock %}

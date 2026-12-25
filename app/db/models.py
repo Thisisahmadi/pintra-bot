@@ -45,6 +45,7 @@ class Customer(Base):
     wallet_balance: Mapped[int] = mapped_column(Integer, default=0)  # Tomans
     referral_code: Mapped[str] = mapped_column(String(32), unique=True, index=True)
     used_free_test: Mapped[bool] = mapped_column(Boolean, default=False)
+    web_password_hash: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     notes: Mapped[str] = mapped_column(Text, default="")
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

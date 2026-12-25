@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import AsyncGenerator, Dict
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
 from app.config import get_settings
@@ -79,6 +79,11 @@ async def init_db() -> None:
     engine = get_engine()
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        # Safe lightweight migration for existing SQLite deployments
+        if "sqlite" in str(engine.url):
+            cols = [row[1] for row in (await conn.execute(text("PRAGMA table_info(customers)"))).fetchall()]
+            if "web_password_hash" not in cols:
+                await conn.execute(text("ALTER TABLE customers ADD COLUMN web_password_hash VARCHAR(255)"))
 
     factory = get_session_factory()
     async with factory() as session:

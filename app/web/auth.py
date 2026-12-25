@@ -12,7 +12,9 @@ from app.config import get_settings
 from app.utils import verify_password
 
 SESSION_COOKIE_NAME = "pintra_admin_session"
+USER_SESSION_COOKIE_NAME = "pintra_user_session"
 SESSION_MAX_AGE = 60 * 60 * 24  # 24 hours
+USER_SESSION_MAX_AGE = 60 * 60 * 24 * 7  # 7 days
 
 # In-memory sliding window rate limiter for login attempts
 _failed_attempts: Dict[str, List[float]] = defaultdict(list)
@@ -78,4 +80,25 @@ def require_admin_redirect(request: Request) -> Optional[RedirectResponse]:
     if get_logged_in_admin(request) is None:
         admin_path = get_settings().normalized_admin_path
         return RedirectResponse(url=f"{admin_path}/login", status_code=303)
+    return None
+
+
+def _user_serializer() -> URLSafeTimedSerializer:
+    return URLSafeTimedSerializer(get_settings().session_secret, salt="pintra-portal-user")
+
+
+def create_user_session_token(customer_id: int) -> str:
+    return _user_serializer().dumps({"cid": int(customer_id)})
+
+
+def get_logged_in_customer_id(request: Request) -> Optional[int]:
+    token = request.cookies.get(USER_SESSION_COOKIE_NAME)
+    if not token:
+        return None
+    try:
+        data = _user_serializer().loads(token, max_age=USER_SESSION_MAX_AGE)
+        if isinstance(data, dict) and isinstance(data.get("cid"), int):
+            return int(data["cid"])
+    except (BadSignature, SignatureExpired):
+        return None
     return None

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import logging
+import secrets
 
 import qrcode
 from aiogram import F, Router
@@ -37,7 +38,7 @@ from app.db.models import Customer, Invoice, Order, VpnAccount
 from app.services.backup import send_backup_to_telegram
 from app.services.orders import format_invoice_text, order_type_label
 from app.services.pasarguard import PasarGuardClient
-from app.utils import format_bytes_gb, format_tomans, to_jalali_str, ts_to_jalali_str
+from app.utils import format_bytes_gb, format_tomans, hash_password, to_jalali_str, ts_to_jalali_str
 
 logger = logging.getLogger(__name__)
 router = Router(name="menu")
@@ -225,6 +226,35 @@ async def cb_service_qr(cb: CallbackQuery) -> None:
         parse_mode="HTML",
     )
     await cb.answer()
+
+
+@router.callback_query(F.data == "portal_pass")
+async def cb_portal_password(cb: CallbackQuery) -> None:
+    customer = await get_customer_by_tg(cb.from_user.id)
+    if not customer:
+        await cb.answer("لطفاً ابتدا /start را بزنید.", show_alert=True)
+        return
+
+    new_pass = secrets.token_urlsafe(6)
+    factory = get_session_factory()
+    async with factory() as session:
+        c = await session.get(Customer, customer.id)
+        assert c is not None
+        c.web_password_hash = hash_password(new_pass)
+        await session.commit()
+
+    portal_url = f"{get_settings().public_base_url.rstrip('/')}/portal"
+    await cb.message.answer(
+        f"🌐 <b>اطلاعات ورود به پنل وب مشتری (بدون نیاز به تلگرام)</b>\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"🔗 آدرس پنل: {portal_url}\n"
+        f"📱 شماره موبایل: <code>{customer.mobile or '-'}</code>\n"
+        f"🔑 رمز عبور جدید: <code>{new_pass}</code>\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"💡 این اطلاعات را ذخیره کنید تا در صورت قطعی VPN یا تلگرام بتوانید مستقیم از مرورگر خرید یا تمدید کنید.",
+        parse_mode="HTML",
+    )
+    await cb.answer("رمز پنل وب صادر شد ✅")
 
 
 @router.callback_query(F.data == "link_account")

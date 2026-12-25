@@ -1,0 +1,526 @@
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+from typing import Optional
+
+from fastapi import APIRouter, Form, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.templating import Jinja2Templates
+from sqlalchemy import desc, select
+
+from app.config import get_settings
+from app.db.database import get_session_factory, get_setting
+from app.db.models import CustomPlanConfig, Customer, Invoice, Order, Plan, VpnAccount
+from app.services.orders import create_order_and_payment, fulfill_paid_order, order_type_label
+from app.services.pasarguard import PasarGuardClient
+from app.services.pricing import CustomPlanValidationError, calculate_custom_plan_price
+from app.services.referral import find_referrer_by_mobile
+from app.utils import (
+    format_bytes_gb,
+    format_tomans,
+    generate_referral_code,
+    hash_password,
+    normalize_mobile,
+    to_jalali_str,
+    ts_to_jalali_str,
+    verify_password,
+)
+from app.web.auth import (
+    USER_SESSION_COOKIE_NAME,
+    USER_SESSION_MAX_AGE,
+    clear_failed_logins,
+    create_user_session_token,
+    get_client_ip,
+    get_logged_in_customer_id,
+    is_rate_limited,
+    record_failed_login,
+)
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/portal")
+templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
+templates.env.globals["format_tomans"] = format_tomans
+templates.env.globals["format_bytes_gb"] = format_bytes_gb
+templates.env.globals["to_jalali"] = to_jalali_str
+templates.env.globals["ts_to_jalali"] = ts_to_jalali_str
+templates.env.globals["order_type_label"] = order_type_label
+
+
+async def _get_portal_customer(request: Request) -> Optional[Customer]:
+    cid = get_logged_in_customer_id(request)
+    if cid is None:
+        return None
+    factory = get_session_factory()
+    async with factory() as session:
+        cust = await session.get(Customer, cid)
+        if cust and cust.is_approved and not cust.is_banned:
+            return cust
+    return None
+
+
+@router.get("/login", response_class=HTMLResponse)
+async def portal_login_page(request: Request):
+    factory = get_session_factory()
+    async with factory() as session:
+        brand = await get_setting(session, "brand_name", "پینترا نت (Pintra)")
+    return templates.TemplateResponse(
+        request,
+        "portal_login.html",
+        {"brand": brand, "error": request.query_params.get("err", ""), "msg": request.query_params.get("msg", "")},
+    )
+
+
+@router.post("/login", response_class=HTMLResponse)
+async def portal_login_submit(
+    request: Request,
+    mobile: str = Form(...),
+    password: str = Form(...),
+):
+    ip = get_client_ip(request)
+    factory = get_session_factory()
+    async with factory() as session:
+        brand = await get_setting(session, "brand_name", "پینترا نت (Pintra)")
+        if is_rate_limited(f"portal:{ip}"):
+            return templates.TemplateResponse(
+                request,
+                "portal_login.html",
+                {"brand": brand, "error": "تعداد تلاش‌های ناموفق زیاد است. ۱۰ دقیقه دیگر امتحان کنید.", "msg": ""},
+                status_code=429,
+            )
+
+        norm = normalize_mobile(mobile)
+        if not norm:
+            return templates.TemplateResponse(
+                request,
+                "portal_login.html",
+                {"brand": brand, "error": "شماره موبایل معتبر نیست (مثال: 09123456789).", "msg": ""},
+                status_code=400,
+            )
+
+        cust = (await session.execute(select(Customer).where(Customer.mobile == norm))).scalar_one_or_none()
+        if not cust or not cust.is_approved or cust.is_banned:
+            record_failed_login(f"portal:{ip}")
+            return templates.TemplateResponse(
+                request,
+                "portal_login.html",
+                {"brand": brand, "error": "حسابی با این شماره یافت نشد یا مجاز نیست. اگر عضو جدید هستید ثبت‌نام کنید.", "msg": ""},
+                status_code=401,
+            )
+
+        if not cust.web_password_hash:
+            return templates.TemplateResponse(
+                request,
+                "portal_login.html",
+                {
+                    "brand": brand,
+                    "error": "برای این حساب هنوز رمز پنل وب تنظیم نشده است. در ربات تلگرام از بخش «حساب کاربری ← رمز پنل وب» رمز بگیرید یا در صفحه ثبت‌نام با شماره معرف رمز تنظیم کنید.",
+                    "msg": "",
+                },
+                status_code=401,
+            )
+
+        if not verify_password(password, cust.web_password_hash):
+            record_failed_login(f"portal:{ip}")
+            return templates.TemplateResponse(
+                request,
+                "portal_login.html",
+                {"brand": brand, "error": "شماره موبایل یا رمز عبور اشتباه است.", "msg": ""},
+                status_code=401,
+            )
+
+    clear_failed_logins(f"portal:{ip}")
+    token = create_user_session_token(cust.id)
+    resp = RedirectResponse(url="/portal", status_code=303)
+    resp.set_cookie(
+        key=USER_SESSION_COOKIE_NAME,
+        value=token,
+        max_age=USER_SESSION_MAX_AGE,
+        httponly=True,
+        secure=get_settings().cookie_secure,
+        samesite="lax",
+    )
+    return resp
+
+
+@router.get("/register", response_class=HTMLResponse)
+async def portal_register_page(request: Request):
+    factory = get_session_factory()
+    async with factory() as session:
+        brand = await get_setting(session, "brand_name", "پینترا نت (Pintra)")
+        invite_only = (await get_setting(session, "invite_only_enabled", "true")).lower() == "true"
+    return templates.TemplateResponse(
+        request,
+        "portal_register.html",
+        {"brand": brand, "invite_only": invite_only, "error": ""},
+    )
+
+
+@router.post("/register", response_class=HTMLResponse)
+async def portal_register_submit(
+    request: Request,
+    full_name: str = Form(...),
+    mobile: str = Form(...),
+    password: str = Form(...),
+    referrer_mobile: str = Form(""),
+):
+    factory = get_session_factory()
+    async with factory() as session:
+        brand = await get_setting(session, "brand_name", "پینترا نت (Pintra)")
+        invite_only = (await get_setting(session, "invite_only_enabled", "true")).lower() == "true"
+
+        def _err(msg: str, code: int = 400):
+            return templates.TemplateResponse(
+                request,
+                "portal_register.html",
+                {"brand": brand, "invite_only": invite_only, "error": msg},
+                status_code=code,
+            )
+
+        norm_mobile = normalize_mobile(mobile)
+        if not norm_mobile:
+            return _err("شماره موبایل معتبر نیست (مثال: 09123456789).")
+        if len(full_name.strip()) < 3:
+            return _err("لطفاً نام و نام خانوادگی معتبر وارد کنید.")
+        if len(password) < 6:
+            return _err("رمز عبور باید حداقل ۶ کاراکتر باشد.")
+
+        existing = (await session.execute(select(Customer).where(Customer.mobile == norm_mobile))).scalar_one_or_none()
+        if existing:
+            if existing.web_password_hash:
+                return _err("این شماره موبایل قبلاً در پنل وب ثبت شده است؛ لطفاً وارد شوید.")
+            # Existing bot/root user setting their web password for the first time
+            if existing.is_approved and not existing.is_banned:
+                existing.web_password_hash = hash_password(password)
+                if not existing.full_name:
+                    existing.full_name = full_name.strip()
+                await session.commit()
+                token = create_user_session_token(existing.id)
+                resp = RedirectResponse(url="/portal?msg=رمز+پنل+وب+تنظیم+شد", status_code=303)
+                resp.set_cookie(
+                    key=USER_SESSION_COOKIE_NAME,
+                    value=token,
+                    max_age=USER_SESSION_MAX_AGE,
+                    httponly=True,
+                    secure=get_settings().cookie_secure,
+                    samesite="lax",
+                )
+                return resp
+            return _err("حساب شما تایید نشده یا مسدود است.")
+
+        # Brand new user -> enforce Invite-Only referrer mobile
+        ref_id = None
+        if invite_only:
+            norm_ref = normalize_mobile(referrer_mobile)
+            if not norm_ref:
+                return _err("در سیستم دعوت‌نامه‌ای وارد کردن شماره موبایل معرف الزامی است.")
+            if norm_ref == norm_mobile:
+                return _err("نمی‌توانید شماره خودتان را به عنوان معرف وارد کنید.")
+            referrer = await find_referrer_by_mobile(session, norm_ref)
+            if not referrer:
+                return _err("شماره موبایل معرف در سیستم ثبت نشده است.")
+            ref_id = referrer.id
+
+        cust = Customer(
+            full_name=full_name.strip(),
+            mobile=norm_mobile,
+            referred_by_id=ref_id,
+            is_approved=True,
+            referral_code=generate_referral_code(),
+            web_password_hash=hash_password(password),
+        )
+        session.add(cust)
+        await session.commit()
+
+    token = create_user_session_token(cust.id)
+    resp = RedirectResponse(url="/portal?msg=ثبت‌نام+با+موفقیت+انجام+شد", status_code=303)
+    resp.set_cookie(
+        key=USER_SESSION_COOKIE_NAME,
+        value=token,
+        max_age=USER_SESSION_MAX_AGE,
+        httponly=True,
+        secure=get_settings().cookie_secure,
+        samesite="lax",
+    )
+    return resp
+
+
+@router.post("/logout")
+async def portal_logout():
+    resp = RedirectResponse(url="/portal/login", status_code=303)
+    resp.delete_cookie(USER_SESSION_COOKIE_NAME)
+    return resp
+
+
+@router.get("", response_class=HTMLResponse)
+@router.get("/", response_class=HTMLResponse)
+async def portal_dashboard(request: Request):
+    cust = await _get_portal_customer(request)
+    if not cust:
+        return RedirectResponse(url="/portal/login", status_code=303)
+
+    factory = get_session_factory()
+    async with factory() as session:
+        brand = await get_setting(session, "brand_name", "پینترا نت (Pintra)")
+        support_text = await get_setting(session, "support_text", "")
+        accounts = (
+            await session.execute(
+                select(VpnAccount).where(VpnAccount.customer_id == cust.id).order_by(desc(VpnAccount.id))
+            )
+        ).scalars().all()
+
+    pg = getattr(request.app.state, "pg_client", None) or PasarGuardClient()
+    services = []
+    for acc in accounts:
+        udata = None
+        try:
+            udata = await pg.get_user(acc.pasarguard_username)
+        except Exception as exc:
+            logger.warning("Portal fetch user %s failed: %s", acc.pasarguard_username, exc)
+        sub_url = pg.build_subscription_url(udata or {})
+        used = int((udata or {}).get("used_traffic") or 0)
+        limit = int((udata or {}).get("data_limit") or 0)
+        rem = max(0, limit - used) if limit > 0 else None
+        np = (udata or {}).get("next_plan")
+        services.append(
+            {
+                "username": acc.pasarguard_username,
+                "status": str((udata or {}).get("status") or "unknown").lower(),
+                "used": used,
+                "limit": limit,
+                "remaining": rem,
+                "expire": (udata or {}).get("expire"),
+                "has_next_plan": isinstance(np, dict) and bool(np),
+                "sub_url": sub_url,
+            }
+        )
+
+    return templates.TemplateResponse(
+        request,
+        "portal_dashboard.html",
+        {
+            "brand": brand,
+            "active": "dashboard",
+            "customer": cust,
+            "services": services,
+            "support_text": support_text,
+            "flash": request.query_params.get("msg", ""),
+            "flash_err": request.query_params.get("err", ""),
+        },
+    )
+
+
+@router.post("/link-service")
+async def portal_link_service(request: Request, pasarguard_username: str = Form(...)):
+    cust = await _get_portal_customer(request)
+    if not cust:
+        return RedirectResponse(url="/portal/login", status_code=303)
+
+    uname = pasarguard_username.strip()
+    if len(uname) < 2:
+        return RedirectResponse(url="/portal?err=نام+کاربری+معتبر+نیست", status_code=303)
+
+    pg = getattr(request.app.state, "pg_client", None) or PasarGuardClient()
+    try:
+        udata = await pg.get_user(uname)
+    except Exception as exc:
+        return RedirectResponse(url=f"/portal?err=خطا+در+اتصال+به+سرور:+{str(exc)[:80]}", status_code=303)
+
+    if not udata:
+        return RedirectResponse(url="/portal?err=سرویسی+با+این+نام+کاربری+یافت+نشد", status_code=303)
+
+    factory = get_session_factory()
+    async with factory() as session:
+        existing = (
+            await session.execute(select(VpnAccount).where(VpnAccount.pasarguard_username == uname))
+        ).scalar_one_or_none()
+        if existing:
+            if existing.customer_id == cust.id:
+                return RedirectResponse(url="/portal?msg=این+سرویس+قبلاً+متصل+شده+است", status_code=303)
+            return RedirectResponse(url="/portal?err=این+سرویس+به+حساب+دیگری+متصل+است", status_code=303)
+        session.add(
+            VpnAccount(
+                customer_id=cust.id,
+                pasarguard_username=uname,
+                last_status=str(udata.get("status") or ""),
+                last_expire=str(udata.get("expire") or ""),
+                last_data_limit=udata.get("data_limit"),
+                last_used_traffic=udata.get("used_traffic"),
+                had_next_plan=isinstance(udata.get("next_plan"), dict) and bool(udata.get("next_plan")),
+            )
+        )
+        await session.commit()
+    return RedirectResponse(url=f"/portal?msg=سرویس+{uname}+با+موفقیت+متصل+شد", status_code=303)
+
+
+@router.get("/shop", response_class=HTMLResponse)
+async def portal_shop(request: Request, mode: str = "new", target: str = ""):
+    cust = await _get_portal_customer(request)
+    if not cust:
+        return RedirectResponse(url="/portal/login", status_code=303)
+    if mode not in ("new", "renew_now", "next_plan"):
+        mode = "new"
+
+    factory = get_session_factory()
+    async with factory() as session:
+        brand = await get_setting(session, "brand_name", "پینترا نت (Pintra)")
+        plans = (
+            await session.execute(
+                select(Plan).where(Plan.is_active.is_(True)).order_by(Plan.sort_order.asc(), Plan.id.asc())
+            )
+        ).scalars().all()
+        custom_cfg = await session.get(CustomPlanConfig, 1)
+
+    return templates.TemplateResponse(
+        request,
+        "portal_shop.html",
+        {
+            "brand": brand,
+            "active": "shop",
+            "customer": cust,
+            "plans": plans,
+            "custom_cfg": custom_cfg,
+            "mode": mode,
+            "target": target.strip(),
+            "flash": request.query_params.get("msg", ""),
+            "flash_err": request.query_params.get("err", ""),
+        },
+    )
+
+
+@router.post("/shop/buy-plan")
+async def portal_buy_fixed_plan(
+    request: Request,
+    plan_id: int = Form(...),
+    mode: str = Form("new"),
+    target: str = Form(""),
+):
+    cust = await _get_portal_customer(request)
+    if not cust:
+        return RedirectResponse(url="/portal/login", status_code=303)
+    if mode not in ("new", "renew_now", "next_plan"):
+        mode = "new"
+
+    factory = get_session_factory()
+    async with factory() as session:
+        plan = await session.get(Plan, plan_id)
+        db_cust = await session.get(Customer, cust.id)
+        if not plan or not plan.is_active or not db_cust:
+            return RedirectResponse(url="/portal/shop?err=پلن+مورد+نظر+موجود+نیست", status_code=303)
+
+        novino = getattr(request.app.state, "novino_client", None)
+        order, invoice, req_res = await create_order_and_payment(
+            session=session,
+            customer=db_cust,
+            order_type=mode,
+            plan_title=plan.title,
+            data_limit_gb=plan.data_limit_gb,
+            duration_days=plan.duration_days,
+            total_tomans=plan.price_tomans,
+            plan_id=plan.id,
+            is_custom_plan=False,
+            target_username=target.strip() or None,
+            novino_client=novino,
+        )
+        if order.payable_tomans == 0:
+            bot = getattr(request.app.state, "bot", None)
+            pg = getattr(request.app.state, "pg_client", None)
+            ok, msg = await fulfill_paid_order(session, order, invoice, pg_client=pg, bot=bot)
+            if ok:
+                return RedirectResponse(url="/portal?msg=با+اعتبار+کیف+پول+پرداخت+و+فعال+شد", status_code=303)
+            return RedirectResponse(url=f"/portal/orders?err={msg[:100]}", status_code=303)
+
+    if not req_res or not req_res.success:
+        err = req_res.message if req_res else "خطا در اتصال به درگاه پرداخت"
+        return RedirectResponse(url=f"/portal/shop?mode={mode}&target={target}&err={err[:120]}", status_code=303)
+    return RedirectResponse(url=req_res.payment_url, status_code=303)
+
+
+@router.post("/shop/buy-custom")
+async def portal_buy_custom_plan(
+    request: Request,
+    gb: int = Form(...),
+    days: int = Form(...),
+    mode: str = Form("new"),
+    target: str = Form(""),
+):
+    cust = await _get_portal_customer(request)
+    if not cust:
+        return RedirectResponse(url="/portal/login", status_code=303)
+    if mode not in ("new", "renew_now", "next_plan"):
+        mode = "new"
+
+    factory = get_session_factory()
+    async with factory() as session:
+        cfg = await session.get(CustomPlanConfig, 1)
+        db_cust = await session.get(Customer, cust.id)
+        if not cfg or not cfg.enabled or not db_cust:
+            return RedirectResponse(url="/portal/shop?err=پلن+دلخواه+غیرفعال+است", status_code=303)
+        try:
+            bd = calculate_custom_plan_price(cfg, gb, days)
+        except CustomPlanValidationError as exc:
+            return RedirectResponse(url=f"/portal/shop?mode={mode}&target={target}&err={str(exc)}", status_code=303)
+
+        novino = getattr(request.app.state, "novino_client", None)
+        order, invoice, req_res = await create_order_and_payment(
+            session=session,
+            customer=db_cust,
+            order_type=mode,
+            plan_title=f"پلن دلخواه ({gb} گیگ / {days} روز)",
+            data_limit_gb=gb,
+            duration_days=days,
+            total_tomans=bd.total_tomans,
+            is_custom_plan=True,
+            target_username=target.strip() or None,
+            novino_client=novino,
+        )
+        if order.payable_tomans == 0:
+            bot = getattr(request.app.state, "bot", None)
+            pg = getattr(request.app.state, "pg_client", None)
+            ok, msg = await fulfill_paid_order(session, order, invoice, pg_client=pg, bot=bot)
+            if ok:
+                return RedirectResponse(url="/portal?msg=با+اعتبار+کیف+پول+پرداخت+و+فعال+شد", status_code=303)
+            return RedirectResponse(url=f"/portal/orders?err={msg[:100]}", status_code=303)
+
+    if not req_res or not req_res.success:
+        err = req_res.message if req_res else "خطا در اتصال به درگاه پرداخت"
+        return RedirectResponse(url=f"/portal/shop?mode={mode}&target={target}&err={err[:120]}", status_code=303)
+    return RedirectResponse(url=req_res.payment_url, status_code=303)
+
+
+@router.get("/orders", response_class=HTMLResponse)
+async def portal_orders(request: Request):
+    cust = await _get_portal_customer(request)
+    if not cust:
+        return RedirectResponse(url="/portal/login", status_code=303)
+
+    factory = get_session_factory()
+    async with factory() as session:
+        brand = await get_setting(session, "brand_name", "پینترا نت (Pintra)")
+        orders = (
+            await session.execute(
+                select(Order).where(Order.customer_id == cust.id).order_by(desc(Order.id)).limit(100)
+            )
+        ).scalars().all()
+        invs = {
+            inv.order_id: inv
+            for inv in (
+                await session.execute(
+                    select(Invoice).where(Invoice.order_id.in_([o.id for o in orders]))
+                )
+            ).scalars().all()
+        } if orders else {}
+
+    return templates.TemplateResponse(
+        request,
+        "portal_orders.html",
+        {
+            "brand": brand,
+            "active": "orders",
+            "customer": cust,
+            "orders": orders,
+            "invoices": invs,
+            "flash": request.query_params.get("msg", ""),
+            "flash_err": request.query_params.get("err", ""),
+        },
+    )

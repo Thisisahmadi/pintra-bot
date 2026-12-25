@@ -18,6 +18,7 @@ from app.services.novinopay import NovinoPayClient
 from app.services.pasarguard import PasarGuardClient
 from app.web.routes_admin import build_admin_router
 from app.web.routes_payment import router as payment_router
+from app.web.routes_portal import router as portal_router
 
 logging.basicConfig(
     level=logging.INFO,
@@ -111,5 +112,6 @@ def create_app(start_background: bool = True) -> FastAPI:
         return response
 
     app.include_router(payment_router)
+    app.include_router(portal_router)
     app.include_router(build_admin_router(prefix=settings.normalized_admin_path))
     return app

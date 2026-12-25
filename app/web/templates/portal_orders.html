@@ -1,0 +1,42 @@
+{% extends "portal_base.html" %}
+{% block content %}
+<div class="card">
+  <h1>🧾 تاریخچه سفارش‌ها و فاکتورها</h1>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>شماره فاکتور</th>
+          <th>پلن</th>
+          <th>سرویس</th>
+          <th>مبلغ</th>
+          <th>کد پیگیری (RefID)</th>
+          <th>وضعیت</th>
+          <th>تاریخ</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for o in orders %}
+        {% set inv = invoices.get(o.id) %}
+        <tr>
+          <td class="ltr">{{ inv.invoice_code if inv else 'ORD-' ~ o.id }}</td>
+          <td>{{ o.plan_title }}<br><small style="color:var(--muted);">{{ order_type_label(o.order_type) }}</small></td>
+          <td class="ltr">{{ o.target_username or '—' }}</td>
+          <td>{{ format_tomans(o.total_tomans) }}</td>
+          <td class="ltr">{{ inv.ref_id if inv and inv.ref_id else '—' }}</td>
+          <td>
+            {% if o.status == 'provisioned' %}<span class="badge b-ok">فعال‌شده</span>
+            {% elif o.status == 'paid' %}<span class="badge b-info">پرداخت‌شده</span>
+            {% elif o.status == 'pending' %}<span class="badge b-warn">در انتظار</span>
+            {% else %}<span class="badge b-err">{{ o.status }}</span>{% endif %}
+          </td>
+          <td>{{ to_jalali(o.created_at) }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="7" style="color:var(--muted);">هنوز سفارشی ثبت نشده است.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

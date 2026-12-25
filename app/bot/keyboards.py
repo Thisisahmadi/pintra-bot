@@ -61,6 +61,7 @@ def account_inline_keyboard() -> InlineKeyboardMarkup:
         inline_keyboard=[
             [InlineKeyboardButton(text="🧾 تاریخچه سفارش‌ها و فاکتورها", callback_data="history:0")],
             [InlineKeyboardButton(text="🔗 اتصال سرویس فعلی (پاسارگارد)", callback_data="link_account")],
+            [InlineKeyboardButton(text="🌐 رمز و لینک پنل وب مشتری", callback_data="portal_pass")],
         ]
     )
 

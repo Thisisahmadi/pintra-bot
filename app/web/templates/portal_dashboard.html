@@ -1,0 +1,70 @@
+{% extends "portal_base.html" %}
+{% block content %}
+<div class="card">
+  <div class="row" style="justify-content:space-between;">
+    <div>
+      <h1 style="margin:0;">👋 سلام {{ customer.full_name }}</h1>
+      <div style="font-size:13px;color:var(--muted);margin-top:4px;">
+        📱 موبایل (شماره معرف شما برای دعوت دوستان): <span class="ltr" style="color:var(--accent);">{{ customer.mobile }}</span>
+      </div>
+    </div>
+    <div class="row">
+      <div style="background:#0f172a;padding:10px 14px;border-radius:10px;border:1px solid var(--border);font-size:13px;">
+        💰 اعتبار کیف پول: <b style="color:#86efac;">{{ format_tomans(customer.wallet_balance) }}</b>
+      </div>
+      <a class="btn" href="/portal/shop">➕ خرید سرویس جدید</a>
+    </div>
+  </div>
+</div>
+
+<h2>🔋 سرویس‌های من</h2>
+{% if services %}
+<div class="grid-2">
+  {% for s in services %}
+  <div class="card">
+    <div class="row" style="justify-content:space-between;margin-bottom:10px;">
+      <b class="ltr" style="font-size:16px;">{{ s.username }}</b>
+      {% if s.status == 'active' %}<span class="badge b-ok">🟢 فعال</span>
+      {% elif s.status == 'limited' %}<span class="badge b-warn">🟠 اتمام حجم</span>
+      {% elif s.status == 'expired' %}<span class="badge b-err">🔴 منقضی</span>
+      {% else %}<span class="badge b-info">{{ s.status }}</span>{% endif %}
+    </div>
+    <div style="font-size:13.5px;line-height:1.9;">
+      📊 مصرف‌شده: <b>{{ format_bytes_gb(s.used) }}</b><br>
+      📦 حجم کل: <b>{{ format_bytes_gb(s.limit) }}</b><br>
+      ⏳ باقی‌مانده: <b>{{ format_bytes_gb(s.remaining) if s.remaining is not none else 'نامحدود' }}</b><br>
+      📅 تاریخ انقضا: <b>{{ ts_to_jalali(s.expire) }}</b><br>
+      ⏭ پلن بعدی: {% if s.has_next_plan %}<span class="badge b-ok">رزرو شده ✅</span>{% else %}<span style="color:var(--muted);">ندارد</span>{% endif %}
+    </div>
+
+    {% if s.sub_url %}
+    <div style="margin-top:12px;">
+      <label style="font-size:12px;">لینک اشتراک (Subscription):</label>
+      <div class="row">
+        <input type="text" value="{{ s.sub_url }}" readonly onclick="this.select()" style="flex:1;font-size:12px;direction:ltr;">
+        <button class="btn btn-sm btn-ghost" type="button" onclick="navigator.clipboard.writeText('{{ s.sub_url }}');this.innerText='کپی شد ✅'">کپی</button>
+      </div>
+    </div>
+    {% endif %}
+
+    <div class="row" style="margin-top:14px;">
+      <a class="btn btn-sm btn-ok" href="/portal/shop?mode=renew_now&target={{ s.username }}">♻️ تمدید فوری</a>
+      <a class="btn btn-sm" href="/portal/shop?mode=next_plan&target={{ s.username }}">⏭ رزرو پلن بعدی</a>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% else %}
+<div class="card" style="text-align:center;color:var(--muted);">
+  هنوز سرویسی به حساب شما متصل نیست. می‌توانید <a href="/portal/shop">سرویس جدید بخرید</a> یا سرویس قبلی خود را از فرم زیر متصل کنید.
+</div>
+{% endif %}
+
+<div class="card">
+  <h2>🔗 اتصال سرویس فعلی (برای مشتریان قدیمی)</h2>
+  <form method="post" action="/portal/link-service" class="row">
+    <input type="text" name="pasarguard_username" placeholder="نام کاربری سرویس در پنل..." style="flex:1;min-width:200px;" required>
+    <button class="btn" type="submit">اتصال به حساب من</button>
+  </form>
+</div>
+{% endblock %}

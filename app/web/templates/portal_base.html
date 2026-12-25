@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% block title %}پنل کاربری — {{ brand }}{% endblock %}</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --surface: #111827;
+      --card: #162033;
+      --border: #24324a;
+      --text: #e5edf7;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-dark: #0284c7;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --err: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Vazirmatn, Tahoma, -apple-system, BlinkMacSystemFont, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    .nav {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .brand { font-weight: 800; font-size: 16px; color: #fff; }
+    .brand span { color: var(--accent); }
+    .nav-links { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .nav-btn {
+      padding: 7px 12px;
+      border-radius: 8px;
+      font-size: 13.5px;
+      color: var(--muted);
+    }
+    .nav-btn:hover, .nav-btn.active { background: #1e293b; color: #fff; }
+    .container { max-width: 980px; margin: 22px auto; padding: 0 16px; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px;
+      margin-bottom: 18px;
+    }
+    h1 { margin: 0 0 14px; font-size: 20px; }
+    h2 { margin: 0 0 12px; font-size: 16px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 16px; }
+    .alert { padding: 11px 14px; border-radius: 10px; margin-bottom: 14px; font-size: 13.5px; }
+    .alert-ok { background: rgba(34,197,94,.14); border: 1px solid rgba(34,197,94,.4); color: #86efac; }
+    .alert-err { background: rgba(239,68,68,.14); border: 1px solid rgba(239,68,68,.4); color: #fca5a5; }
+    .alert-warn { background: rgba(245,158,11,.14); border: 1px solid rgba(245,158,11,.45); color: #fde68a; }
+    .btn {
+      display: inline-block; padding: 9px 14px; border-radius: 8px; border: 1px solid transparent;
+      cursor: pointer; font-family: inherit; font-size: 13.5px; font-weight: 600;
+      background: var(--accent-dark); color: #fff;
+    }
+    .btn:hover { background: var(--accent); color: #06121f; }
+    .btn-sm { padding: 6px 11px; font-size: 12.5px; }
+    .btn-ok { background: rgba(34,197,94,.2); border-color: rgba(34,197,94,.45); color: #86efac; }
+    .btn-ghost { background: transparent; border-color: var(--border); color: var(--text); }
+    .badge { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+    .b-ok { background: rgba(34,197,94,.18); color: #86efac; }
+    .b-warn { background: rgba(245,158,11,.18); color: #fcd34d; }
+    .b-err { background: rgba(239,68,68,.18); color: #fca5a5; }
+    .b-info { background: rgba(56,189,248,.18); color: #7dd3fc; }
+    input {
+      width: 100%; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--border);
+      background: #0f172a; color: var(--text); font-family: inherit; font-size: 14px;
+    }
+    label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 5px; }
+    .field { margin-bottom: 12px; }
+    .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .ltr { direction: ltr; display: inline-block; font-family: ui-monospace, SFMono-Regular, monospace; }
+    table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+    th, td { text-align: right; padding: 10px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); background: rgba(15,23,42,.5); }
+    .table-wrap { overflow-x: auto; }
+  </style>
+</head>
+<body>
+  <header class="nav">
+    <div class="brand">⚡ <span>{{ brand }}</span> — پنل کاربری</div>
+    <nav class="nav-links">
+      <a class="nav-btn {% if active == 'dashboard' %}active{% endif %}" href="/portal">🔋 سرویس‌های من</a>
+      <a class="nav-btn {% if active == 'shop' %}active{% endif %}" href="/portal/shop">🛒 خرید / پلن دلخواه</a>
+      <a class="nav-btn {% if active == 'orders' %}active{% endif %}" href="/portal/orders">🧾 فاکتورها</a>
+      <form method="post" action="/portal/logout" style="margin:0;">
+        <button class="btn btn-sm btn-ghost" type="submit">خروج</button>
+      </form>
+    </nav>
+  </header>
+  <main class="container">
+    {% if flash %}<div class="alert alert-ok">✅ {{ flash }}</div>{% endif %}
+    {% if flash_err %}<div class="alert alert-err">⚠️ {{ flash_err }}</div>{% endif %}
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>
