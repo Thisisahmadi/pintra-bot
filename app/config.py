@@ -50,6 +50,7 @@ class Settings(BaseSettings):
     # NovinoPay IPG v2
     novinopay_merchant_id: str = Field(default="", alias="NOVINOPAY_MERCHANT_ID")
     novinopay_proxy_url: str = Field(default="", alias="NOVINOPAY_PROXY_URL")
+    novinopay_callback_url: str = Field(default="", alias="NOVINOPAY_CALLBACK_URL")
     novinopay_request_url: str = Field(
         default="https://api.novinopay.com/payment/ipg/v2/request",
         alias="NOVINOPAY_REQUEST_URL",
@@ -93,6 +94,8 @@ class Settings(BaseSettings):
 
     @property
     def callback_url(self) -> str:
+        if self.novinopay_callback_url.strip():
+            return self.novinopay_callback_url.strip()
         return f"{self.public_base_url.rstrip('/')}/pay/callback"
 
 
