@@ -198,19 +198,38 @@ class PasarGuardClient:
         username: str,
         data_limit_gb: int,
         duration_days: int,
-        reset_usage: bool = True,
+        carry_over_remaining: bool = True,
     ) -> Dict[str, Any]:
-        if reset_usage:
+        """
+        Renews an existing PasarGuard user:
+          - Carries over any unused remaining traffic onto the new plan's data_limit.
+          - Resets used_traffic to 0 so the full (new + remaining) quota is clean.
+          - Calculates new expiry from the renewal day (now + duration_days).
+        """
+        remaining_bytes = 0
+        if carry_over_remaining and data_limit_gb > 0:
             try:
-                await self._request("POST", f"/api/user/{username}/reset")
-            except PasarGuardError as exc:
-                logger.warning("Reset usage failed for %s (continuing): %s", username, exc)
+                current = await self.get_user(username)
+                if current:
+                    old_limit = int(current.get("data_limit") or 0)
+                    old_used = int(current.get("used_traffic") or 0)
+                    if old_limit > 0:
+                        remaining_bytes = max(0, old_limit - old_used)
+            except Exception as exc:
+                logger.warning("Could not fetch remaining traffic for %s: %s", username, exc)
 
-        data_limit_bytes = int(data_limit_gb) * (1024 ** 3) if data_limit_gb > 0 else 0
+        try:
+            await self._request("POST", f"/api/user/{username}/reset")
+        except PasarGuardError as exc:
+            logger.warning("Reset usage failed for %s (continuing): %s", username, exc)
+
+        new_plan_bytes = int(data_limit_gb) * (1024 ** 3) if data_limit_gb > 0 else 0
+        total_limit_bytes = (new_plan_bytes + remaining_bytes) if data_limit_gb > 0 else 0
         expire_ts = int((datetime.now(timezone.utc) + timedelta(days=duration_days)).timestamp()) if duration_days > 0 else 0
+
         payload: Dict[str, Any] = {
             "status": "active",
-            "data_limit": data_limit_bytes,
+            "data_limit": total_limit_bytes,
             "expire": expire_ts,
         }
         return await self._request("PUT", f"/api/user/{username}", json=payload)

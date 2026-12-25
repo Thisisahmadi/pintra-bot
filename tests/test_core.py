@@ -471,3 +471,39 @@ async def test_customer_web_portal_invite_only_and_dashboard(isolated_env: Path)
         assert "ساخت پلن دلخواه" in r_shop.text
 
 
+async def test_renew_carries_over_remaining_traffic_and_resets_expiry():
+    from datetime import datetime, timezone
+    from app.services.pasarguard import PasarGuardClient
+
+    client = PasarGuardClient()
+    calls: list[tuple[str, str, Any]] = []
+    gb = 1024 ** 3
+
+    async def fake_get_user(username: str):
+        return {
+            "username": username,
+            "status": "active",
+            "data_limit": 10 * gb,
+            "used_traffic": 6 * gb,  # 4 GB remaining
+            "expire": 1700000000,
+        }
+
+    async def fake_request(method: str, path: str, **kwargs: Any):
+        calls.append((method, path, kwargs.get("json")))
+        return {"username": "u1", "status": "active", **(kwargs.get("json") or {})}
+
+    client.get_user = fake_get_user  # type: ignore[method-assign]
+    client._request = fake_request  # type: ignore[method-assign]
+
+    now_before = int(datetime.now(timezone.utc).timestamp())
+    res = await client.renew_user_now("u1", data_limit_gb=30, duration_days=30)
+
+    # Must reset usage and add 4 GB remaining to 30 GB -> 34 GB
+    assert calls[0][0] == "POST" and calls[0][1] == "/api/user/u1/reset"
+    assert calls[1][0] == "PUT" and calls[1][1] == "/api/user/u1"
+    assert res["data_limit"] == 34 * gb
+    # Expiry must be ~30 days from today (renewal day)
+    assert res["expire"] >= now_before + (30 * 86400) - 5
+
+
+
