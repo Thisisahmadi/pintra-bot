@@ -36,14 +36,22 @@ from app.bot.keyboards import (
     service_actions_keyboard,
     wallet_inline_keyboard,
 )
-from app.bot.states import LinkAccountStates, WalletTopupStates
+from app.bot.states import AdminAddUserStates, LinkAccountStates, WalletTopupStates
 from app.config import get_settings
 from app.db.database import get_session_factory, get_setting
 from app.db.models import Customer, Invoice, Order, VpnAccount
 from app.services.backup import send_backup_to_telegram
 from app.services.orders import create_order_and_payment, format_invoice_text, order_type_label
 from app.services.pasarguard import PasarGuardClient
-from app.utils import format_bytes_gb, format_tomans, hash_password, normalize_digits, to_jalali_str, ts_to_jalali_str
+from app.utils import (
+    format_bytes_gb,
+    format_tomans,
+    generate_referral_code,
+    hash_password,
+    normalize_digits,
+    to_jalali_str,
+    ts_to_jalali_str,
+)
 
 logger = logging.getLogger(__name__)
 router = Router(name="menu")
@@ -764,3 +772,189 @@ async def cmd_admin_stats(message: Message) -> None:
         f"💰 مجموع فروش: <b>{format_tomans(int(total_revenue))}</b>",
         parse_mode="HTML",
     )
+
+
+async def _preapprove_user_by_tg_id(
+    tg_id: int,
+    admin_tg_id: int,
+    vpn_username: str = "",
+) -> str:
+    factory = get_session_factory()
+    async with factory() as session:
+        admin_cust = (
+            await session.execute(select(Customer).where(Customer.telegram_id == admin_tg_id))
+        ).scalar_one_or_none()
+        existing = (
+            await session.execute(select(Customer).where(Customer.telegram_id == tg_id))
+        ).scalar_one_or_none()
+
+        if existing is None:
+            cust = Customer(
+                telegram_id=tg_id,
+                full_name="",
+                mobile=None,
+                referred_by_id=admin_cust.id if admin_cust else None,
+                is_root=(admin_cust is None),
+                is_approved=True,
+                referral_code=generate_referral_code(),
+            )
+            session.add(cust)
+            await session.flush()
+            status_line = f"✅ کاربر با آیدی عددی <code>{tg_id}</code> پیش‌تایید و ثبت شد."
+        else:
+            existing.is_approved = True
+            existing.is_banned = False
+            cust = existing
+            status_line = f"✅ کاربر با آیدی عددی <code>{tg_id}</code> از قبل وجود داشت و وضعیتش تایید شد."
+
+        vpn_note = ""
+        uname = vpn_username.strip()
+        if uname:
+            existing_acc = (
+                await session.execute(
+                    select(VpnAccount).where(VpnAccount.pasarguard_username == uname)
+                )
+            ).scalar_one_or_none()
+            if existing_acc:
+                existing_acc.customer_id = cust.id
+            else:
+                session.add(VpnAccount(customer_id=cust.id, pasarguard_username=uname))
+            vpn_note = f"\n🔗 سرویس <code>{uname}</code> هم به این کاربر متصل شد."
+
+        await session.commit()
+
+    return (
+        f"{status_line}{vpn_note}\n\n"
+        f"📌 از این به بعد وقتی این کاربر ربات را <code>/start</code> بزند، "
+        f"<b>شماره معرف از او پرسیده نمی‌شود</b> و فقط نام و نام خانوادگی و شماره موبایل خودش را وارد کرده و وارد ربات می‌شود."
+    )
+
+
+@router.message(Command("admin"))
+async def cmd_admin_panel(message: Message) -> None:
+    if not message.from_user or message.from_user.id not in get_settings().admin_ids:
+        return
+    kb = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="➕ افزودن کاربر با آیدی عددی (بدون نیاز به معرف)", callback_data="adm_add_user")],
+            [
+                InlineKeyboardButton(text="📊 آمار سریع", callback_data="adm_stats"),
+                InlineKeyboardButton(text="💾 بکاپ فوری", callback_data="adm_backup"),
+            ],
+        ]
+    )
+    await message.answer(
+        "🛠 <b>منوی مدیریت سریع ادمین</b>\n\n"
+        "• همچنین می‌توانید مستقیماً دستور زیر را بزنید:\n"
+        "<code>/adduser 123456789</code>\n"
+        "یا همراه با اتصال سرویس پاسارگارد:\n"
+        "<code>/adduser 123456789 username</code>",
+        parse_mode="HTML",
+        reply_markup=kb,
+    )
+
+
+@router.message(Command("adduser"))
+async def cmd_admin_adduser(message: Message) -> None:
+    if not message.from_user or message.from_user.id not in get_settings().admin_ids:
+        return
+    parts = (message.text or "").split()
+    if len(parts) < 2:
+        await message.answer(
+            "📌 فرمت دستور:\n"
+            "<code>/adduser آیدی_عددی</code>\n"
+            "یا همراه با اتصال سرویس:\n"
+            "<code>/adduser آیدی_عددی نام_کاربری_پاسارگارد</code>",
+            parse_mode="HTML",
+        )
+        return
+    raw_id = normalize_digits(parts[1].strip())
+    if not raw_id.isdigit():
+        await message.answer("⚠️ آیدی عددی معتبر نیست (فقط عدد وارد کنید).")
+        return
+    vpn_uname = parts[2].strip() if len(parts) >= 3 else ""
+    reply = await _preapprove_user_by_tg_id(int(raw_id), message.from_user.id, vpn_username=vpn_uname)
+    await message.answer(reply, parse_mode="HTML")
+
+
+@router.callback_query(F.data == "adm_stats")
+async def cb_adm_stats(cb: CallbackQuery) -> None:
+    if cb.from_user.id not in get_settings().admin_ids:
+        await cb.answer("دسترسی غیرمجاز", show_alert=True)
+        return
+    await cmd_admin_stats(cb.message)
+    await cb.answer()
+
+
+@router.callback_query(F.data == "adm_backup")
+async def cb_adm_backup(cb: CallbackQuery) -> None:
+    if cb.from_user.id not in get_settings().admin_ids:
+        await cb.answer("دسترسی غیرمجاز", show_alert=True)
+        return
+    ok, msg = await send_backup_to_telegram(cb.bot, chat_id=cb.message.chat.id, reason="بکاپ دستی از منوی ادمین")
+    await cb.answer(msg[:180], show_alert=not ok)
+
+
+@router.callback_query(F.data == "adm_add_user")
+async def cb_adm_add_user(cb: CallbackQuery, state: FSMContext) -> None:
+    if cb.from_user.id not in get_settings().admin_ids:
+        await cb.answer("دسترسی غیرمجاز", show_alert=True)
+        return
+    await state.set_state(AdminAddUserStates.waiting_tg_id)
+    await cb.message.answer(
+        "➕ <b>افزودن کاربر فعلی با آیدی عددی تلگرام</b>\n\n"
+        "لطفاً <b>آیدی عددی تلگرام</b> کاربر را وارد کنید (مثلاً <code>142619551</code>):",
+        parse_mode="HTML",
+        reply_markup=cancel_keyboard(),
+    )
+    await cb.answer()
+
+
+@router.message(AdminAddUserStates.waiting_tg_id)
+async def step_adm_tg_id(message: Message, state: FSMContext) -> None:
+    if not message.from_user or message.from_user.id not in get_settings().admin_ids:
+        await state.clear()
+        return
+    raw_id = normalize_digits((message.text or "").strip())
+    if not raw_id.isdigit():
+        await message.answer("⚠️ لطفاً فقط آیدی عددی (مثلاً 142619551) وارد کنید:")
+        return
+    await state.update_data(new_user_tg_id=int(raw_id))
+    await state.set_state(AdminAddUserStates.waiting_vpn_username)
+    kb = InlineKeyboardMarkup(
+        inline_keyboard=[[InlineKeyboardButton(text="⏭ رد شدن (بدون اتصال سرویس)", callback_data="adm_add_user_skip_vpn")]]
+    )
+    await message.answer(
+        f"✅ آیدی عددی: <code>{raw_id}</code>\n\n"
+        "اگر می‌خواهید سرویس فعلی او در پاسارگارد هم همین الان متصل شود، <b>نام کاربری (Username) پاسارگارد</b> او را بفرستید؛ در غیر این صورت روی دکمه رد شدن بزنید:",
+        parse_mode="HTML",
+        reply_markup=kb,
+    )
+
+
+@router.callback_query(F.data == "adm_add_user_skip_vpn")
+async def cb_adm_skip_vpn(cb: CallbackQuery, state: FSMContext) -> None:
+    data = await state.get_data()
+    tg_id = data.get("new_user_tg_id")
+    await state.clear()
+    if not tg_id:
+        await cb.answer("اطلاعات منقضی شده است.", show_alert=True)
+        return
+    reply = await _preapprove_user_by_tg_id(int(tg_id), cb.from_user.id, vpn_username="")
+    await cb.message.answer(reply, parse_mode="HTML", reply_markup=main_menu_keyboard())
+    await cb.answer("ثبت شد ✅")
+
+
+@router.message(AdminAddUserStates.waiting_vpn_username)
+async def step_adm_vpn_username(message: Message, state: FSMContext) -> None:
+    if not message.from_user or message.from_user.id not in get_settings().admin_ids:
+        await state.clear()
+        return
+    data = await state.get_data()
+    tg_id = data.get("new_user_tg_id")
+    await state.clear()
+    if not tg_id:
+        await message.answer("⚠️ خطا، لطفاً دوباره تلاش کنید.", reply_markup=main_menu_keyboard())
+        return
+    reply = await _preapprove_user_by_tg_id(int(tg_id), message.from_user.id, vpn_username=(message.text or "").strip())
+    await message.answer(reply, parse_mode="HTML", reply_markup=main_menu_keyboard())

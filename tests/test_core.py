@@ -506,4 +506,22 @@ async def test_renew_carries_over_remaining_traffic_and_resets_expiry():
     assert res["expire"] >= now_before + (30 * 86400) - 5
 
 
+async def test_admin_preapprove_user_by_numeric_tg_id(isolated_env: Path):
+    from sqlalchemy import select
+    from app.bot.handlers.menu import _preapprove_user_by_tg_id
+
+    reply = await _preapprove_user_by_tg_id(tg_id=987654321, admin_tg_id=142619551, vpn_username="legacy_user_1")
+    assert "987654321" in reply
+    assert "legacy_user_1" in reply
+
+    factory = get_session_factory()
+    async with factory() as session:
+        cust = (await session.execute(select(Customer).where(Customer.telegram_id == 987654321))).scalar_one()
+        assert cust.is_approved is True
+        assert cust.mobile is None
+        acc = (await session.execute(select(VpnAccount).where(VpnAccount.pasarguard_username == "legacy_user_1"))).scalar_one()
+        assert acc.customer_id == cust.id
+
+
+
 

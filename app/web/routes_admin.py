@@ -397,25 +397,43 @@ def build_admin_router(prefix: str = "/admin") -> APIRouter:
     @router.post("/customers/add")
     async def add_customer(
         request: Request,
-        full_name: str = Form(...),
-        mobile: str = Form(...),
+        full_name: str = Form(""),
+        mobile: str = Form(""),
+        telegram_id: str = Form(""),
         referrer_mobile: str = Form(""),
         is_root: Optional[str] = Form(None),
     ):
         redir = require_admin_redirect(request)
         if redir:
             return redir
-        norm = normalize_mobile(mobile)
-        if not norm:
-            return RedirectResponse(url=f"{prefix}/customers?err=شماره+موبایل+معتبر+نیست", status_code=303)
+
+        tg_clean = telegram_id.strip()
+        tg_int = int(tg_clean) if tg_clean.isdigit() else None
+        norm = normalize_mobile(mobile) if mobile.strip() else None
+
+        if not norm and tg_int is None:
+            return RedirectResponse(
+                url=f"{prefix}/customers?err=حداقل+شماره+موبایل+یا+آیدی+عددی+تلگرام+را+وارد+کنید",
+                status_code=303,
+            )
 
         factory = get_session_factory()
         async with factory() as session:
-            exists = (
-                await session.execute(select(Customer).where(Customer.mobile == norm))
-            ).scalar_one_or_none()
-            if exists:
-                return RedirectResponse(url=f"{prefix}/customers?err=این+شماره+موبایل+قبلاً+ثبت+شده+است", status_code=303)
+            if norm:
+                exists = (
+                    await session.execute(select(Customer).where(Customer.mobile == norm))
+                ).scalar_one_or_none()
+                if exists:
+                    return RedirectResponse(url=f"{prefix}/customers?err=این+شماره+موبایل+قبلاً+ثبت+شده+است", status_code=303)
+            if tg_int is not None:
+                exists_tg = (
+                    await session.execute(select(Customer).where(Customer.telegram_id == tg_int))
+                ).scalar_one_or_none()
+                if exists_tg:
+                    exists_tg.is_approved = True
+                    exists_tg.is_banned = False
+                    await session.commit()
+                    return RedirectResponse(url=f"{prefix}/customers?msg=کاربر+با+آیدی+عددی+تایید+شد", status_code=303)
 
             ref_id = None
             if referrer_mobile.strip():
@@ -426,6 +444,7 @@ def build_admin_router(prefix: str = "/admin") -> APIRouter:
 
             session.add(
                 Customer(
+                    telegram_id=tg_int,
                     full_name=full_name.strip(),
                     mobile=norm,
                     referred_by_id=ref_id,

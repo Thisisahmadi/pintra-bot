@@ -147,12 +147,16 @@ async def step_mobile(message: Message, state: FSMContext) -> None:
 
         invite_only = (await get_setting(session, "invite_only_enabled", "true")).lower() == "true"
         is_admin = tg_id in settings.admin_ids
+        existing_by_tg = (
+            await session.execute(select(Customer).where(Customer.telegram_id == tg_id))
+        ).scalar_one_or_none()
+        is_preapproved_by_tg = bool(
+            existing_by_tg and (existing_by_tg.is_approved or existing_by_tg.is_root)
+        )
 
-        # Admins or non-invite-only mode get approved directly without referrer
-        if is_admin or not invite_only:
-            cust = (
-                await session.execute(select(Customer).where(Customer.telegram_id == tg_id))
-            ).scalar_one_or_none()
+        # Admins, pre-approved users (added by numeric telegram_id), or non-invite-only mode skip referrer
+        if is_admin or is_preapproved_by_tg or not invite_only:
+            cust = existing_by_tg
             if cust is None:
                 cust = Customer(
                     telegram_id=tg_id,
@@ -167,6 +171,7 @@ async def step_mobile(message: Message, state: FSMContext) -> None:
             else:
                 cust.full_name = full_name
                 cust.mobile = mobile
+                cust.telegram_username = tg_username
                 cust.is_approved = True
                 if is_admin:
                     cust.is_root = True

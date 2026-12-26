@@ -10,15 +10,16 @@
 </div>
 
 <div class="card">
-  <h2>➕ افزودن عضو ریشه (نفر اول) یا پیش‌ثبت‌نام مشتری</h2>
+  <h2>➕ افزودن عضو ریشه یا پیش‌تایید کاربر فعلی (با آیدی عددی یا موبایل)</h2>
   <p style="font-size:13px;color:var(--muted);margin-top:0;">
-    کاربرانی که اینجا ثبت شوند، به محض استارت زدن ربات و ارسال شماره موبایل، بدون نیاز به معرف وارد می‌شوند و بقیه می‌توانند با شماره آن‌ها دعوت شوند.
+    اگر آیدی عددی تلگرام کاربر فعلی را ثبت کنید، هنگام استارت زدن ربات <b>شماره معرف از او پرسیده نمی‌شود</b> و فقط نام و موبایل خودش را وارد می‌کند.
   </p>
   <form method="post" action="{{ admin_path }}/customers/add" class="row-inline">
-    <input type="text" name="full_name" placeholder="نام و نام خانوادگی" style="flex:1;min-width:170px;" required>
-    <input type="text" name="mobile" placeholder="موبایل (0912...)" style="flex:1;min-width:150px;" required>
-    <input type="text" name="referrer_mobile" placeholder="موبایل معرف (خالی = ریشه)" style="flex:1;min-width:170px;">
-    <label style="margin:0;white-space:nowrap;"><input type="checkbox" name="is_root" style="width:auto;" checked> ریشه (نفر اول)</label>
+    <input type="text" name="telegram_id" placeholder="آیدی عددی تلگرام (اختیاری)" style="flex:1;min-width:160px;">
+    <input type="text" name="full_name" placeholder="نام و نام خانوادگی (اختیاری)" style="flex:1;min-width:160px;">
+    <input type="text" name="mobile" placeholder="موبایل 0912... (اختیاری)" style="flex:1;min-width:150px;">
+    <input type="text" name="referrer_mobile" placeholder="موبایل معرف (خالی = ریشه)" style="flex:1;min-width:160px;">
+    <label style="margin:0;white-space:nowrap;"><input type="checkbox" name="is_root" style="width:auto;" checked> ریشه</label>
     <button class="btn" type="submit">➕ ثبت عضو</button>
   </form>
 </div>
