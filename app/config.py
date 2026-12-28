@@ -47,6 +47,9 @@ class Settings(BaseSettings):
     pasarguard_api_key: str = Field(default="", alias="PASARGUARD_API_KEY")
     pasarguard_verify_ssl: bool = Field(default=True, alias="PASARGUARD_VERIFY_SSL")
 
+    # Unified Iran SOCKS5 Proxy (shared by NovinoPay & IPPanel SMS)
+    iran_proxy_url: str = Field(default="", alias="IRAN_PROXY_URL")
+
     # NovinoPay IPG v2
     novinopay_merchant_id: str = Field(default="", alias="NOVINOPAY_MERCHANT_ID")
     novinopay_proxy_url: str = Field(default="", alias="NOVINOPAY_PROXY_URL")
@@ -99,6 +102,14 @@ class Settings(BaseSettings):
                 raw = url[len(prefix):]
                 return Path(raw).resolve()
         return Path("./data/pintra.db").resolve()
+
+    @property
+    def effective_iran_proxy(self) -> str:
+        return (
+            self.iran_proxy_url.strip()
+            or self.novinopay_proxy_url.strip()
+            or self.ippanel_proxy_url.strip()
+        )
 
     @property
     def callback_url(self) -> str:

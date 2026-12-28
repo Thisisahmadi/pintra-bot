@@ -40,7 +40,7 @@ class NovinoPayClient:
         self.settings = settings or get_settings()
 
     async def _post_json(self, url: str, payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-        proxy = self.settings.novinopay_proxy_url.strip() or None
+        proxy = self.settings.effective_iran_proxy or None
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json",

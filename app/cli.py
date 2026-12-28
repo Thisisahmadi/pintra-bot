@@ -230,13 +230,13 @@ def action_edit_integrations() -> None:
         ("PASARGUARD_USERNAME", "PasarGuard Admin Username", False),
         ("PASARGUARD_PASSWORD", "PasarGuard Admin Password", True),
         ("PASARGUARD_API_KEY", "PasarGuard API Key (optional)", True),
+        ("IRAN_PROXY_URL", "Iran SOCKS5 Proxy URL (shared for NovinoPay & IPPanel SMS)", True),
         ("NOVINOPAY_MERCHANT_ID", "NovinoPay Merchant ID", False),
-        ("NOVINOPAY_PROXY_URL", "NovinoPay SOCKS5 Proxy URL", True),
         ("NOVINOPAY_CALLBACK_URL", "NovinoPay Callback Relay URL", False),
         ("IPPANEL_API_KEY", "IPPanel Edge API Key (SMS OTP)", True),
         ("IPPANEL_FROM_NUMBER", "IPPanel From Number (e.g. +983000505)", False),
         ("IPPANEL_PATTERN_CODE", "IPPanel Pattern Code", False),
-        ("IPPANEL_PARAM_NAME", "IPPanel Pattern Variable Name (default: code)", False),
+        ("IPPANEL_PARAM_NAME", "IPPanel Pattern Variable Name (e.g. verification-code)", False),
     ]
     updates: Dict[str, str] = {}
     for key, label, is_secret in fields:

@@ -74,13 +74,9 @@ class IPPanelClient:
         }
         url = self.settings.ippanel_api_url.strip() or "https://edge.ippanel.com/v1/api/send"
 
-        # Try direct first, then fallback to SOCKS5 proxy if configured
-        proxies_to_try: list[Optional[str]] = [None]
-        fallback_proxy = (
-            self.settings.ippanel_proxy_url.strip() or self.settings.novinopay_proxy_url.strip()
-        )
-        if fallback_proxy:
-            proxies_to_try.append(fallback_proxy)
+        # Prefer unified Iran SOCKS5 proxy first when configured (avoids non-Iran Cloudflare 502)
+        iran_proxy = self.settings.effective_iran_proxy
+        proxies_to_try: list[Optional[str]] = [iran_proxy, None] if iran_proxy else [None]
 
         last_err = "خطا در ارسال پیامک"
         for proxy in proxies_to_try:
