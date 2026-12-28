@@ -159,17 +159,11 @@ async def show_services(message: Message, state: FSMContext) -> None:
         ).scalars().all()
 
     if not accounts:
-        kb = InlineKeyboardMarkup(
-            inline_keyboard=[
-                [InlineKeyboardButton(text="🔗 اتصال سرویس فعلی من", callback_data="link_account")]
-            ]
-        )
         await message.answer(
             "🔋 شما هنوز هیچ سرویس فعالی در ربات ندارید.\n\n"
-            "• برای خرید سرویس جدید روی <b>«📣 تعرفه‌ها»</b> بزنید.\n"
-            "• اگر قبلاً از ما سرویس داشته‌اید، روی دکمه زیر بزنید و یوزرنیم خود را متصل کنید تا نوتیف شروع پلن بعدی برایتان ارسال شود:",
+            "• برای خرید سرویس جدید روی <b>«🛒 خرید سرویس»</b> بزنید.\n"
+            "• اگر قبلاً از ما سرویس داشته‌اید، برای اتصال آن به حساب خود با <b>💬 پشتیبانی</b> در ارتباط باشید.",
             parse_mode="HTML",
-            reply_markup=kb,
         )
         return
 
@@ -260,85 +254,6 @@ async def cb_portal_password(cb: CallbackQuery) -> None:
         parse_mode="HTML",
     )
     await cb.answer("رمز پنل وب صادر شد ✅")
-
-
-@router.callback_query(F.data == "link_account")
-async def cb_link_account(cb: CallbackQuery, state: FSMContext) -> None:
-    await state.set_state(LinkAccountStates.waiting_username)
-    await cb.message.answer(
-        "🔗 لطفاً <b>نام کاربری (Username)</b> سرویس خود در پنل پاسارگارد را وارد کنید:\n"
-        "(پس از اتصال، وضعیت سرویس و نوتیف شروع پلن بعدی به صورت خودکار برایتان ارسال می‌شود.)",
-        parse_mode="HTML",
-        reply_markup=cancel_keyboard(),
-    )
-    await cb.answer()
-
-
-@router.message(LinkAccountStates.waiting_username)
-async def step_link_username(message: Message, state: FSMContext) -> None:
-    username = (message.text or "").strip()
-    if not username or len(username) < 2:
-        await message.answer("⚠️ نام کاربری معتبر نیست. دوباره وارد کنید:")
-        return
-
-    customer = await ensure_approved_or_start_onboarding(message, state)
-    if not customer:
-        return
-
-    pg = PasarGuardClient()
-    try:
-        user_data = await pg.get_user(username)
-    except Exception as exc:
-        await message.answer(
-            f"⚠️ خطا در استعلام از سرور پاسارگارد: <code>{exc}</code>",
-            parse_mode="HTML",
-            reply_markup=main_menu_keyboard(),
-        )
-        await state.clear()
-        return
-
-    if not user_data:
-        await message.answer("❌ کاربری با این نام کاربری در سرور پاسارگارد یافت نشد. لطفاً دقت کنید و دوباره ارسال کنید:")
-        return
-
-    factory = get_session_factory()
-    async with factory() as session:
-        existing = (
-            await session.execute(
-                select(VpnAccount).where(VpnAccount.pasarguard_username == username)
-            )
-        ).scalar_one_or_none()
-        if existing is not None:
-            if existing.customer_id == customer.id:
-                await message.answer("✅ این سرویس قبلاً به حساب شما متصل شده است.", reply_markup=main_menu_keyboard())
-            else:
-                await message.answer(
-                    "⚠️ این سرویس قبلاً به یک حساب کاربری دیگر متصل شده است. در صورت نیاز با پشتیبانی تماس بگیرید.",
-                    reply_markup=main_menu_keyboard(),
-                )
-            await state.clear()
-            return
-
-        session.add(
-            VpnAccount(
-                customer_id=customer.id,
-                pasarguard_username=username,
-                last_status=str(user_data.get("status") or ""),
-                last_expire=str(user_data.get("expire") or ""),
-                last_data_limit=user_data.get("data_limit"),
-                last_used_traffic=user_data.get("used_traffic"),
-                had_next_plan=isinstance(user_data.get("next_plan"), dict) and bool(user_data.get("next_plan")),
-            )
-        )
-        await session.commit()
-
-    await state.clear()
-    await message.answer(
-        f"✅ سرویس <code>{username}</code> با موفقیت به حساب شما متصل شد!\n"
-        "از این پس به محض فعال شدن پلن بعدی (Next Plan)، نوتیف آن برایتان ارسال می‌شود.",
-        parse_mode="HTML",
-        reply_markup=main_menu_keyboard(),
-    )
 
 
 @router.callback_query(F.data.startswith("history:"))

@@ -84,15 +84,10 @@ async def show_renew_picker(message: Message, state: FSMContext) -> None:
         ).scalars().all()
 
     if not accounts:
-        kb = InlineKeyboardMarkup(
-            inline_keyboard=[
-                [InlineKeyboardButton(text="🔗 اتصال سرویس فعلی من", callback_data="link_account")]
-            ]
-        )
         await message.answer(
             "⚡ هنوز سرویسی برای تمدید به حساب شما متصل نیست.\n"
-            "برای خرید سرویس جدید روی «🛒 خرید سرویس» بزنید یا سرویس فعلی خود را متصل کنید:",
-            reply_markup=kb,
+            "برای خرید سرویس جدید روی <b>«🛒 خرید سرویس»</b> بزنید یا برای اتصال سرویس قدیمی با <b>💬 پشتیبانی</b> تماس بگیرید.",
+            parse_mode="HTML",
         )
         return
 
