@@ -46,8 +46,6 @@ class PasarGuardClient:
         )
 
     async def _ensure_token(self, force_refresh: bool = False) -> str:
-        if self.settings.pasarguard_api_key.strip():
-            return self.settings.pasarguard_api_key.strip()
         now = time.monotonic()
         if not force_refresh and self._token and now < self._token_expires_at:
             return self._token
@@ -79,12 +77,31 @@ class PasarGuardClient:
         return token
 
     async def _request(self, method: str, path: str, **kwargs: Any) -> Any:
+        api_key = self.settings.pasarguard_api_key.strip()
+        has_user_pass = bool(self.settings.pasarguard_username.strip() and self.settings.pasarguard_password.strip())
+
+        # If API key is configured, try x-api-key header first; fall back to JWT user/pass if 401/403
+        if api_key:
+            base_headers = dict(kwargs.get("headers") or {})
+            base_headers["x-api-key"] = api_key
+            req_kwargs = {k: v for k, v in kwargs.items() if k != "headers"}
+            async with self._client() as client:
+                resp = await client.request(method, path, headers=base_headers, **req_kwargs)
+            if resp.status_code < 400:
+                if resp.status_code == 204 or not resp.content:
+                    return None
+                return resp.json()
+            if resp.status_code not in (401, 403) or not has_user_pass:
+                raise PasarGuardError(f"PasarGuard {method} {path} failed ({resp.status_code}): {resp.text[:300]}")
+            logger.warning("PasarGuard x-api-key returned %s on %s; falling back to JWT login.", resp.status_code, path)
+
         for attempt in range(2):
             token = await self._ensure_token(force_refresh=(attempt == 1))
-            headers = dict(kwargs.pop("headers", {}))
+            headers = dict(kwargs.get("headers") or {})
             headers["Authorization"] = f"Bearer {token}"
+            req_kwargs = {k: v for k, v in kwargs.items() if k != "headers"}
             async with self._client() as client:
-                resp = await client.request(method, path, headers=headers, **kwargs)
+                resp = await client.request(method, path, headers=headers, **req_kwargs)
             if resp.status_code == 401 and attempt == 0:
                 continue
             if resp.status_code >= 400:
