@@ -32,6 +32,7 @@ def main_menu_keyboard() -> ReplyKeyboardMarkup:
     return ReplyKeyboardMarkup(
         keyboard=[
             [KeyboardButton(text=BTN_RENEW), KeyboardButton(text=BTN_BUY)],
+            [KeyboardButton(text=BTN_WEB_PANEL)],
             [
                 KeyboardButton(text=BTN_HISTORY),
                 KeyboardButton(text=BTN_PLANS),
@@ -42,11 +43,7 @@ def main_menu_keyboard() -> ReplyKeyboardMarkup:
                 KeyboardButton(text=BTN_WALLET),
                 KeyboardButton(text=BTN_ACCOUNT),
             ],
-            [
-                KeyboardButton(text=BTN_FREE_TEST),
-                KeyboardButton(text=BTN_GUIDE),
-                KeyboardButton(text=BTN_WEB_PANEL),
-            ],
+            [KeyboardButton(text=BTN_FREE_TEST), KeyboardButton(text=BTN_GUIDE)],
             [KeyboardButton(text=BTN_SUPPORT)],
         ],
         resize_keyboard=True,
