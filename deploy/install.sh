@@ -373,6 +373,11 @@ if [[ "$(uname -s)" == "Linux" ]] && command -v systemctl >/dev/null 2>&1; then
   as_root systemctl restart "${SERVICE_NAME}"
   echo "[OK] Service ${SERVICE_NAME} is active and running."
 
+  # Install global `pintrabot` CLI command
+  sed "s|__APP_DIR__|${APP_DIR}|g" "$APP_DIR/deploy/pintrabot-bin.tpl" | as_root tee /usr/local/bin/pintrabot >/dev/null
+  as_root chmod +x /usr/local/bin/pintrabot
+  echo "[OK] CLI installed! Run 'pintrabot' from anywhere in your terminal."
+
   if [ "$APP_HOST" = "0.0.0.0" ] && command -v ufw >/dev/null 2>&1; then
     read -r -p "Open port ${APP_PORT}/tcp in UFW firewall? [y/N]: " OPEN_UFW
     if [[ "${OPEN_UFW,,}" == "y" ]]; then

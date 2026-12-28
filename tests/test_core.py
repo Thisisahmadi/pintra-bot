@@ -523,5 +523,19 @@ async def test_admin_preapprove_user_by_numeric_tg_id(isolated_env: Path):
         assert acc.customer_id == cust.id
 
 
+def test_cli_env_update_preserves_other_keys(tmp_path: Path):
+    from app.cli import read_env, update_env_values
+
+    env_f = tmp_path / ".env"
+    env_f.write_text("# comment\nAPP_PORT=8080\nADMIN_USERNAME=admin\nBOT_TOKEN=abc\n", encoding="utf-8")
+    update_env_values({"ADMIN_USERNAME": "boss", "ADMIN_PATH": "/panel-9999"}, env_path=env_f)
+    parsed = read_env(env_f)
+    assert parsed["APP_PORT"] == "8080"
+    assert parsed["BOT_TOKEN"] == "abc"
+    assert parsed["ADMIN_USERNAME"] == "boss"
+    assert parsed["ADMIN_PATH"] == "/panel-9999"
+
+
+
 
 
