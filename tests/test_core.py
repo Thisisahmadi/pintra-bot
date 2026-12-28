@@ -509,6 +509,20 @@ async def test_customer_web_portal_invite_only_and_dashboard(isolated_env: Path)
         assert r_ver.status_code == 200
         assert r_ver.json()["ok"] is True
 
+        # 7. Telegram Magic Link auto-login + Add-to-Home-Screen IP handoff + sliding cookie
+        from app.web.auth import create_magic_login_token
+        client.cookies.clear()
+        magic_t = create_magic_login_token(1)
+        r_magic = client.get(f"/portal/magic?t={magic_t}", follow_redirects=False)
+        assert r_magic.status_code == 303
+        assert "pintra_user_session" in r_magic.cookies
+
+        # Simulate brand-new iOS PWA container (empty cookies, same IP within 15 min)
+        client.cookies.clear()
+        r_pwa = client.get("/portal", follow_redirects=False)
+        assert r_pwa.status_code == 200
+        assert "pintra_user_session" in r_pwa.cookies
+
 
 async def test_renew_carries_over_remaining_traffic_and_resets_expiry():
     from datetime import datetime, timezone

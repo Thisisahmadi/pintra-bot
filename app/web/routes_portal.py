@@ -32,11 +32,16 @@ from app.web.auth import (
     USER_SESSION_COOKIE_NAME,
     USER_SESSION_MAX_AGE,
     clear_failed_logins,
+    clear_ip_handoff,
     create_user_session_token,
     get_client_ip,
     get_logged_in_customer_id,
     is_rate_limited,
+    lookup_ip_handoff,
     record_failed_login,
+    record_ip_handoff,
+    set_persistent_user_cookie,
+    verify_magic_login_token,
 )
 
 logger = logging.getLogger(__name__)
@@ -53,6 +58,9 @@ templates.env.globals["order_type_label"] = order_type_label
 async def _get_portal_customer(request: Request) -> Optional[Customer]:
     cid = get_logged_in_customer_id(request)
     if cid is None:
+        # Seamless Add-to-Home-Screen PWA handoff via recent authenticated IP
+        cid = lookup_ip_handoff(get_client_ip(request))
+    if cid is None:
         return None
     factory = get_session_factory()
     async with factory() as session:
@@ -60,6 +68,24 @@ async def _get_portal_customer(request: Request) -> Optional[Customer]:
         if cust and cust.is_approved and not cust.is_banned:
             return cust
     return None
+
+
+@router.get("/magic")
+async def portal_magic_login(request: Request, t: str = ""):
+    """Direct 1-click login from Telegram bot (no password or SMS needed)."""
+    cid = verify_magic_login_token(t.strip())
+    if cid is None:
+        return RedirectResponse(url="/portal/login?err=لینک+ورود+منقضی+شده+است؛+دوباره+از+ربات+بگیرید", status_code=303)
+    factory = get_session_factory()
+    async with factory() as session:
+        cust = await session.get(Customer, cid)
+        if not cust or not cust.is_approved or cust.is_banned:
+            return RedirectResponse(url="/portal/login?err=حساب+شما+مجاز+نیست", status_code=303)
+
+    record_ip_handoff(get_client_ip(request), cust.id)
+    resp = RedirectResponse(url="/portal", status_code=303)
+    set_persistent_user_cookie(resp, cust.id)
+    return resp
 
 
 # ==============================================================================
@@ -165,16 +191,9 @@ async def portal_otp_verify(request: Request, mobile: str = Form(...), code: str
         if not cust or not cust.is_approved or cust.is_banned:
             return JSONResponse({"ok": False, "err": "حساب شما در ربات تایید نشده است."}, status_code=403)
 
-    token = create_user_session_token(cust.id)
+    record_ip_handoff(get_client_ip(request), cust.id)
     resp = JSONResponse({"ok": True, "redirect": "/portal"})
-    resp.set_cookie(
-        key=USER_SESSION_COOKIE_NAME,
-        value=token,
-        max_age=USER_SESSION_MAX_AGE,
-        httponly=True,
-        secure=get_settings().cookie_secure,
-        samesite="lax",
-    )
+    set_persistent_user_cookie(resp, cust.id)
     return resp
 
 
@@ -258,16 +277,9 @@ async def portal_login_submit(
             )
 
     clear_failed_logins(f"portal:{ip}")
-    token = create_user_session_token(cust.id)
+    record_ip_handoff(ip, cust.id)
     resp = RedirectResponse(url="/portal", status_code=303)
-    resp.set_cookie(
-        key=USER_SESSION_COOKIE_NAME,
-        value=token,
-        max_age=USER_SESSION_MAX_AGE,
-        httponly=True,
-        secure=get_settings().cookie_secure,
-        samesite="lax",
-    )
+    set_persistent_user_cookie(resp, cust.id)
     return resp
 
 
@@ -374,7 +386,8 @@ async def portal_register_submit(
 
 
 @router.post("/logout")
-async def portal_logout():
+async def portal_logout(request: Request):
+    clear_ip_handoff(get_client_ip(request))
     resp = RedirectResponse(url="/portal/login", status_code=303)
     resp.delete_cookie(USER_SESSION_COOKIE_NAME)
     return resp
@@ -423,7 +436,8 @@ async def portal_dashboard(request: Request):
             }
         )
 
-    return templates.TemplateResponse(
+    record_ip_handoff(get_client_ip(request), cust.id)
+    resp = templates.TemplateResponse(
         request,
         "portal_dashboard.html",
         {
@@ -436,6 +450,9 @@ async def portal_dashboard(request: Request):
             "flash_err": request.query_params.get("err", ""),
         },
     )
+    # Sliding 90-day renewal on every visit so user stays logged in forever
+    set_persistent_user_cookie(resp, cust.id)
+    return resp
 
 
 @router.get("/shop", response_class=HTMLResponse)
@@ -456,7 +473,7 @@ async def portal_shop(request: Request, mode: str = "new", target: str = ""):
         ).scalars().all()
         custom_cfg = await session.get(CustomPlanConfig, 1)
 
-    return templates.TemplateResponse(
+    resp = templates.TemplateResponse(
         request,
         "portal_shop.html",
         {
@@ -471,6 +488,8 @@ async def portal_shop(request: Request, mode: str = "new", target: str = ""):
             "flash_err": request.query_params.get("err", ""),
         },
     )
+    set_persistent_user_cookie(resp, cust.id)
+    return resp
 
 
 @router.post("/shop/buy-plan")
@@ -596,7 +615,7 @@ async def portal_orders(request: Request):
             ).scalars().all()
         } if orders else {}
 
-    return templates.TemplateResponse(
+    resp = templates.TemplateResponse(
         request,
         "portal_orders.html",
         {
@@ -609,3 +628,5 @@ async def portal_orders(request: Request):
             "flash_err": request.query_params.get("err", ""),
         },
     )
+    set_persistent_user_cookie(resp, cust.id)
+    return resp

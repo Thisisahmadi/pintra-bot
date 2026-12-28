@@ -87,8 +87,69 @@ def _user_serializer() -> URLSafeTimedSerializer:
     return URLSafeTimedSerializer(get_settings().session_secret, salt="pintra-portal-user")
 
 
+def _magic_serializer() -> URLSafeTimedSerializer:
+    return URLSafeTimedSerializer(get_settings().session_secret, salt="pintra-magic-login")
+
+
+MAGIC_TOKEN_MAX_AGE = 60 * 60 * 24  # 24 hours
+IP_HANDOFF_TTL = 60 * 15            # 15 minutes (for iOS/Android Add-to-Home-Screen handoff)
+_recent_ip_handoff: Dict[str, tuple[int, float]] = {}
+
+
+def create_magic_login_token(customer_id: int) -> str:
+    return _magic_serializer().dumps({"cid": int(customer_id)})
+
+
+def verify_magic_login_token(token: str) -> Optional[int]:
+    if not token:
+        return None
+    try:
+        data = _magic_serializer().loads(token, max_age=MAGIC_TOKEN_MAX_AGE)
+        if isinstance(data, dict) and isinstance(data.get("cid"), int):
+            return int(data["cid"])
+    except (BadSignature, SignatureExpired):
+        return None
+    return None
+
+
+def record_ip_handoff(ip: str, customer_id: int) -> None:
+    if not ip or ip == "unknown":
+        return
+    _recent_ip_handoff[ip] = (int(customer_id), time.monotonic() + IP_HANDOFF_TTL)
+
+
+def clear_ip_handoff(ip: str) -> None:
+    _recent_ip_handoff.pop(ip, None)
+
+
+def lookup_ip_handoff(ip: str) -> Optional[int]:
+    if not ip or ip == "unknown":
+        return None
+    entry = _recent_ip_handoff.get(ip)
+    if not entry:
+        return None
+    cid, exp = entry
+    if time.monotonic() > exp:
+        _recent_ip_handoff.pop(ip, None)
+        return None
+    return cid
+
+
 def create_user_session_token(customer_id: int) -> str:
     return _user_serializer().dumps({"cid": int(customer_id)})
+
+
+def set_persistent_user_cookie(response, customer_id: int) -> None:
+    """Sets/refreshes a sliding 90-day persistent cookie so PWA users stay logged in."""
+    token = create_user_session_token(customer_id)
+    response.set_cookie(
+        key=USER_SESSION_COOKIE_NAME,
+        value=token,
+        max_age=USER_SESSION_MAX_AGE,
+        httponly=True,
+        secure=get_settings().cookie_secure,
+        samesite="lax",
+    )
 
 
 def get_logged_in_customer_id(request: Request) -> Optional[int]:

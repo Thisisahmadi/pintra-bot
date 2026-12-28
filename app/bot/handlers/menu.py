@@ -53,6 +53,7 @@ from app.utils import (
     to_jalali_str,
     ts_to_jalali_str,
 )
+from app.web.auth import create_magic_login_token
 
 logger = logging.getLogger(__name__)
 router = Router(name="menu")
@@ -356,20 +357,20 @@ async def show_web_panel(message: Message, state: FSMContext) -> None:
     customer = await ensure_approved_or_start_onboarding(message, state)
     if not customer:
         return
-    portal_url = f"{get_settings().public_base_url.rstrip('/')}/portal"
+    base = get_settings().public_base_url.rstrip("/")
+    magic_token = create_magic_login_token(customer.id)
+    magic_url = f"{base}/portal/magic?t={magic_token}"
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text="🌐 ورود به پنل وب (PWA)", url=portal_url)],
+            [InlineKeyboardButton(text="🌐 ورود مستقیم به پنل وب (بدون نیاز به رمز)", url=magic_url)],
             [InlineKeyboardButton(text="🔑 دریافت / تغییر رمز پنل وب", callback_data="portal_pass")],
         ]
     )
     await message.answer(
         f"🌐 <b>پنل وب اختصاصی (قابل نصب روی صفحه اصلی گوشی)</b>\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
-        f"اگر تلگرام کند یا قطع شد، بدون نیاز به تلگرام مستقیم از مرورگر خرید و تمدید کنید:\n\n"
-        f"🔗 آدرس پنل: {portal_url}\n"
-        f"📱 شماره ورود شما: <code>{customer.mobile or '-'}</code>\n\n"
-        f"📲 <i>پس از باز کردن لینک، گزینه «اضافه به صفحه اصلی / Add to Home Screen» را بزنید تا مثل یک اپلیکیشن همیشه آماده باشد و نیازی به ورود مجدد نباشد.</i>",
+        f"روی دکمه زیر بزنید تا <b>مستقیم و بدون نیاز به ورود مجدد</b> وارد پنل خود شوید.\n\n"
+        f"📲 <i>پس از باز شدن پنل، گزینه «Add to Home Screen / اضافه به صفحه اصلی» را بزنید تا مثل اپلیکیشن همیشه روی گوشی آماده و لاگین بماند.</i>",
         parse_mode="HTML",
         reply_markup=kb,
     )
