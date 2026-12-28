@@ -438,49 +438,6 @@ async def portal_dashboard(request: Request):
     )
 
 
-@router.post("/link-service")
-async def portal_link_service(request: Request, pasarguard_username: str = Form(...)):
-    cust = await _get_portal_customer(request)
-    if not cust:
-        return RedirectResponse(url="/portal/login", status_code=303)
-
-    uname = pasarguard_username.strip()
-    if len(uname) < 2:
-        return RedirectResponse(url="/portal?err=نام+کاربری+معتبر+نیست", status_code=303)
-
-    pg = getattr(request.app.state, "pg_client", None) or PasarGuardClient()
-    try:
-        udata = await pg.get_user(uname)
-    except Exception as exc:
-        return RedirectResponse(url=f"/portal?err=خطا+در+اتصال+به+سرور:+{str(exc)[:80]}", status_code=303)
-
-    if not udata:
-        return RedirectResponse(url="/portal?err=سرویسی+با+این+نام+کاربری+یافت+نشد", status_code=303)
-
-    factory = get_session_factory()
-    async with factory() as session:
-        existing = (
-            await session.execute(select(VpnAccount).where(VpnAccount.pasarguard_username == uname))
-        ).scalar_one_or_none()
-        if existing:
-            if existing.customer_id == cust.id:
-                return RedirectResponse(url="/portal?msg=این+سرویس+قبلاً+متصل+شده+است", status_code=303)
-            return RedirectResponse(url="/portal?err=این+سرویس+به+حساب+دیگری+متصل+است", status_code=303)
-        session.add(
-            VpnAccount(
-                customer_id=cust.id,
-                pasarguard_username=uname,
-                last_status=str(udata.get("status") or ""),
-                last_expire=str(udata.get("expire") or ""),
-                last_data_limit=udata.get("data_limit"),
-                last_used_traffic=udata.get("used_traffic"),
-                had_next_plan=isinstance(udata.get("next_plan"), dict) and bool(udata.get("next_plan")),
-            )
-        )
-        await session.commit()
-    return RedirectResponse(url=f"/portal?msg=سرویس+{uname}+با+موفقیت+متصل+شد", status_code=303)
-
-
 @router.get("/shop", response_class=HTMLResponse)
 async def portal_shop(request: Request, mode: str = "new", target: str = ""):
     cust = await _get_portal_customer(request)
