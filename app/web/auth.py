@@ -14,7 +14,7 @@ from app.utils import verify_password
 SESSION_COOKIE_NAME = "pintra_admin_session"
 USER_SESSION_COOKIE_NAME = "pintra_user_session"
 SESSION_MAX_AGE = 60 * 60 * 24  # 24 hours
-USER_SESSION_MAX_AGE = 60 * 60 * 24 * 7  # 7 days
+USER_SESSION_MAX_AGE = 60 * 60 * 24 * 90  # 90 days persistent PWA login
 
 # In-memory sliding window rate limiter for login attempts
 _failed_attempts: Dict[str, List[float]] = defaultdict(list)

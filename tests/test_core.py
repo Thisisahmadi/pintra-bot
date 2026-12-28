@@ -481,6 +481,34 @@ async def test_customer_web_portal_invite_only_and_dashboard(isolated_env: Path)
         assert r_shop.status_code == 200
         assert "ساخت پلن دلخواه" in r_shop.text
 
+        # 5. PWA manifest, service worker, and icon
+        r_m = client.get("/portal/manifest.json")
+        assert r_m.status_code == 200
+        assert r_m.json()["display"] == "standalone"
+        assert client.get("/portal/sw.js").status_code == 200
+        assert client.get("/portal/icon.svg").status_code == 200
+
+        # 6. SMS OTP login rejects non-bot-approved numbers and logs in approved ones
+        class FakeSms:
+            is_configured = True
+            last_code = ""
+            async def send_pattern_otp(self, mobile: str, code: str):
+                self.last_code = code
+                return True, "sent"
+
+        fake_sms = FakeSms()
+        app.state.sms_client = fake_sms
+        r_rej = client.post("/portal/otp/send", data={"mobile": "09120000999"})
+        assert r_rej.status_code == 403
+
+        r_sent = client.post("/portal/otp/send", data={"mobile": "09128880001"})
+        assert r_sent.status_code == 200
+        assert len(fake_sms.last_code) == 6
+
+        r_ver = client.post("/portal/otp/verify", data={"mobile": "09128880001", "code": fake_sms.last_code})
+        assert r_ver.status_code == 200
+        assert r_ver.json()["ok"] is True
+
 
 async def test_renew_carries_over_remaining_traffic_and_resets_expiry():
     from datetime import datetime, timezone

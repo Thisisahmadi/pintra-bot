@@ -60,6 +60,14 @@ class Settings(BaseSettings):
         alias="NOVINOPAY_VERIFY_URL",
     )
 
+    # IPPanel Edge Pattern SMS (OTP for Web Portal)
+    ippanel_api_key: str = Field(default="", alias="IPPANEL_API_KEY")
+    ippanel_from_number: str = Field(default="+983000505", alias="IPPANEL_FROM_NUMBER")
+    ippanel_pattern_code: str = Field(default="", alias="IPPANEL_PATTERN_CODE")
+    ippanel_param_name: str = Field(default="code", alias="IPPANEL_PARAM_NAME")
+    ippanel_api_url: str = Field(default="https://edge.ippanel.com/v1/api/send", alias="IPPANEL_API_URL")
+    ippanel_proxy_url: str = Field(default="", alias="IPPANEL_PROXY_URL")
+
     # Scheduler & Backup
     monitor_interval_seconds: int = Field(default=60, alias="MONITOR_INTERVAL_SECONDS")
     backup_enabled: bool = Field(default=True, alias="BACKUP_ENABLED")

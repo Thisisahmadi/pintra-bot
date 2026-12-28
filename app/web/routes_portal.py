@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, Form, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import desc, select
 
@@ -16,6 +16,7 @@ from app.services.orders import create_order_and_payment, fulfill_paid_order, or
 from app.services.pasarguard import PasarGuardClient
 from app.services.pricing import CustomPlanValidationError, calculate_custom_plan_price
 from app.services.referral import find_referrer_by_mobile
+from app.services.sms import IPPanelClient, generate_and_store_otp, verify_stored_otp
 from app.utils import (
     format_bytes_gb,
     format_plan_label_fa,
@@ -61,15 +62,140 @@ async def _get_portal_customer(request: Request) -> Optional[Customer]:
     return None
 
 
+# ==============================================================================
+# PWA Assets (Manifest, Service Worker, Vector App Icon)
+# ==============================================================================
+@router.get("/manifest.json")
+async def portal_manifest():
+    factory = get_session_factory()
+    async with factory() as session:
+        brand = await get_setting(session, "brand_name", "Pintra")
+    return JSONResponse(
+        {
+            "name": f"پنل کاربری {brand}",
+            "short_name": "Pintra",
+            "start_url": "/portal",
+            "scope": "/portal",
+            "display": "standalone",
+            "orientation": "portrait",
+            "background_color": "#050814",
+            "theme_color": "#050814",
+            "dir": "rtl",
+            "lang": "fa",
+            "icons": [
+                {"src": "/portal/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable"},
+            ],
+        },
+        media_type="application/manifest+json",
+    )
+
+
+@router.get("/icon.svg")
+async def portal_icon_svg():
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">'
+        '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">'
+        '<stop offset="0%" stop-color="#0ea5e9"/><stop offset="100%" stop-color="#10b981"/>'
+        '</linearGradient></defs>'
+        '<rect width="512" height="512" rx="112" fill="url(#g)"/>'
+        '<path d="M286 96L136 280h112l-22 136 150-184H264l22-136z" fill="#ffffff"/>'
+        '</svg>'
+    )
+    return Response(content=svg, media_type="image/svg+xml", headers={"Cache-Control": "public, max-age=86400"})
+
+
+@router.get("/sw.js")
+async def portal_service_worker():
+    js = (
+        "self.addEventListener('install', (e) => { self.skipWaiting(); });\n"
+        "self.addEventListener('activate', (e) => { e.waitUntil(self.clients.claim()); });\n"
+        "self.addEventListener('fetch', (e) => { e.respondWith(fetch(e.request)); });\n"
+    )
+    return Response(content=js, media_type="application/javascript", headers={"Service-Worker-Allowed": "/portal"})
+
+
+@router.post("/otp/send")
+async def portal_otp_send(request: Request, mobile: str = Form(...)):
+    ip = get_client_ip(request)
+    if is_rate_limited(f"otp:{ip}"):
+        return JSONResponse({"ok": False, "err": "تعداد درخواست‌ها زیاد است. چند دقیقه دیگر تلاش کنید."}, status_code=429)
+
+    norm = normalize_mobile(mobile)
+    if not norm:
+        return JSONResponse({"ok": False, "err": "شماره موبایل معتبر نیست (مثال: 09123456789)."}, status_code=400)
+
+    # Enforce: only users already approved in the Telegram bot (or pre-approved) can login
+    factory = get_session_factory()
+    async with factory() as session:
+        cust = (await session.execute(select(Customer).where(Customer.mobile == norm))).scalar_one_or_none()
+        if not cust or not cust.is_approved or cust.is_banned:
+            record_failed_login(f"otp:{ip}")
+            return JSONResponse(
+                {"ok": False, "err": "این شماره موبایل در ربات تلگرام تایید نشده است. لطفاً ابتدا در ربات عضو شوید."},
+                status_code=403,
+            )
+
+    sms_client = getattr(request.app.state, "sms_client", None) or IPPanelClient()
+    if not sms_client.is_configured:
+        return JSONResponse({"ok": False, "err": "ورود پیامکی فعال نیست؛ لطفاً با رمز عبور وارد شوید."}, status_code=400)
+
+    code, err = generate_and_store_otp(norm)
+    if err or not code:
+        return JSONResponse({"ok": False, "err": err}, status_code=429)
+
+    ok, msg = await sms_client.send_pattern_otp(norm, code)
+    if not ok:
+        return JSONResponse({"ok": False, "err": msg}, status_code=502)
+    return JSONResponse({"ok": True, "msg": "کد تایید ۶ رقمی به شماره شما پیامک شد."})
+
+
+@router.post("/otp/verify")
+async def portal_otp_verify(request: Request, mobile: str = Form(...), code: str = Form(...)):
+    norm = normalize_mobile(mobile)
+    if not norm:
+        return JSONResponse({"ok": False, "err": "شماره موبایل معتبر نیست."}, status_code=400)
+
+    ok, msg = verify_stored_otp(norm, code)
+    if not ok:
+        return JSONResponse({"ok": False, "err": msg}, status_code=400)
+
+    factory = get_session_factory()
+    async with factory() as session:
+        cust = (await session.execute(select(Customer).where(Customer.mobile == norm))).scalar_one_or_none()
+        if not cust or not cust.is_approved or cust.is_banned:
+            return JSONResponse({"ok": False, "err": "حساب شما در ربات تایید نشده است."}, status_code=403)
+
+    token = create_user_session_token(cust.id)
+    resp = JSONResponse({"ok": True, "redirect": "/portal"})
+    resp.set_cookie(
+        key=USER_SESSION_COOKIE_NAME,
+        value=token,
+        max_age=USER_SESSION_MAX_AGE,
+        httponly=True,
+        secure=get_settings().cookie_secure,
+        samesite="lax",
+    )
+    return resp
+
+
 @router.get("/login", response_class=HTMLResponse)
 async def portal_login_page(request: Request):
+    # If already logged in with persistent 90-day cookie, go straight to /portal!
+    if await _get_portal_customer(request):
+        return RedirectResponse(url="/portal", status_code=303)
     factory = get_session_factory()
     async with factory() as session:
         brand = await get_setting(session, "brand_name", "پینترا نت (Pintra)")
+    sms_enabled = (getattr(request.app.state, "sms_client", None) or IPPanelClient()).is_configured
     return templates.TemplateResponse(
         request,
         "portal_login.html",
-        {"brand": brand, "error": request.query_params.get("err", ""), "msg": request.query_params.get("msg", "")},
+        {
+            "brand": brand,
+            "sms_enabled": sms_enabled,
+            "error": request.query_params.get("err", ""),
+            "msg": request.query_params.get("msg", ""),
+        },
     )
 
 

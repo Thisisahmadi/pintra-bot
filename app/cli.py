@@ -233,6 +233,10 @@ def action_edit_integrations() -> None:
         ("NOVINOPAY_MERCHANT_ID", "NovinoPay Merchant ID", False),
         ("NOVINOPAY_PROXY_URL", "NovinoPay SOCKS5 Proxy URL", True),
         ("NOVINOPAY_CALLBACK_URL", "NovinoPay Callback Relay URL", False),
+        ("IPPANEL_API_KEY", "IPPanel Edge API Key (SMS OTP)", True),
+        ("IPPANEL_FROM_NUMBER", "IPPanel From Number (e.g. +983000505)", False),
+        ("IPPANEL_PATTERN_CODE", "IPPanel Pattern Code", False),
+        ("IPPANEL_PARAM_NAME", "IPPanel Pattern Variable Name (default: code)", False),
     ]
     updates: Dict[str, str] = {}
     for key, label, is_secret in fields:
@@ -261,6 +265,28 @@ def action_backup_now() -> None:
     gz = asyncio.run(create_backup_file(db_path=db_path, prefix="cli_backup"))
     size_kb = gz.stat().st_size / 1024
     print(f"{C_GREEN}[OK] Backup created: {gz} ({size_kb:.1f} KB){C_RESET}")
+
+
+def action_test_sms(mobile: Optional[str] = None) -> None:
+    target = mobile or input("Enter Iranian mobile number for SMS OTP test (e.g. 09120753520): ").strip()
+    if not target:
+        return
+    import asyncio
+    from app.config import reset_settings_cache
+    from app.services.sms import IPPanelClient
+
+    reset_settings_cache()
+    client = IPPanelClient()
+    if not client.is_configured:
+        print(f"{C_RED}[ERROR] IPPanel is not configured yet. Run 'pintrabot config' first.{C_RESET}")
+        return
+    test_code = f"{secrets.randbelow(900000) + 100000}"
+    print(f"[*] Sending test OTP ({test_code}) to {target} via IPPanel Edge API...")
+    ok, msg = asyncio.run(client.send_pattern_otp(target, test_code))
+    if ok:
+        print(f"{C_GREEN}[OK] {msg} (code: {test_code}){C_RESET}")
+    else:
+        print(f"{C_RED}[FAIL] {msg}{C_RESET}")
 
 
 def action_update() -> None:
@@ -350,10 +376,12 @@ def main() -> None:
         action_edit_integrations()
     elif cmd == "backup":
         action_backup_now()
+    elif cmd in ("testsms", "test-sms"):
+        action_test_sms(args[1] if len(args) > 1 else None)
     elif cmd == "update":
         action_update()
     else:
-        print("Usage: pintrabot [status|logs|restart|start|stop|passwd|path|port|config|backup|update]")
+        print("Usage: pintrabot [status|logs|restart|start|stop|passwd|path|port|config|backup|testsms|update]")
         sys.exit(1)
 
 

@@ -2,7 +2,14 @@
 <html lang="fa" dir="rtl">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#050814">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Pintra">
+  <link rel="manifest" href="/portal/manifest.json">
+  <link rel="icon" type="image/svg+xml" href="/portal/icon.svg">
+  <link rel="apple-touch-icon" href="/portal/icon.svg">
   <title>ورود به پنل کاربری — {{ brand }}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -20,7 +27,7 @@
       font-family: 'Vazirmatn', Tahoma, sans-serif;
     }
     .box {
-      width: 100%; max-width: 410px;
+      width: 100%; max-width: 415px;
       background: rgba(15, 23, 42, 0.78);
       backdrop-filter: blur(18px);
       -webkit-backdrop-filter: blur(18px);
@@ -35,7 +42,10 @@
       box-shadow: 0 12px 26px -8px rgba(14, 165, 233, 0.65);
     }
     h1 { margin: 0 0 6px; font-size: 20px; font-weight: 800; text-align: center; color: #fff; }
-    p { margin: 0 0 20px; font-size: 13px; color: #94a3b8; text-align: center; }
+    p { margin: 0 0 18px; font-size: 13px; color: #94a3b8; text-align: center; }
+    .tabs { display: flex; gap: 6px; background: rgba(2,6,23,.65); padding: 4px; border-radius: 11px; margin-bottom: 18px; border: 1px solid rgba(148,163,184,.14); }
+    .tab { flex: 1; text-align: center; padding: 8px; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer; color: #94a3b8; border: none; background: transparent; font-family: inherit; }
+    .tab.active { background: rgba(56,189,248,.18); color: #fff; }
     label { display: block; font-size: 12.5px; color: #94a3b8; margin-bottom: 6px; font-weight: 500; }
     input {
       width: 100%; padding: 11px 13px; border-radius: 10px;
@@ -43,13 +53,13 @@
       color: #fff; margin-bottom: 14px; font-family: inherit; font-size: 14px;
     }
     input:focus { outline: none; border-color: #38bdf8; box-shadow: 0 0 0 3px rgba(56,189,248,.18); }
-    button {
+    button.primary {
       width: 100%; padding: 12px; border-radius: 11px; border: none;
       background: linear-gradient(135deg, #0284c7 0%, #2563eb 100%);
       color: #fff; font-weight: 700; font-size: 14.5px; cursor: pointer; font-family: inherit;
       box-shadow: 0 12px 24px -10px rgba(37, 99, 235, 0.85);
     }
-    button:hover { filter: brightness(1.1); }
+    button.primary:hover { filter: brightness(1.1); }
     .err { background: rgba(244,63,94,.14); border: 1px solid rgba(244,63,94,.38); color: #fda4af; padding: 10px 12px; border-radius: 10px; font-size: 13px; margin-bottom: 14px; }
     .ok { background: rgba(16,185,129,.14); border: 1px solid rgba(16,185,129,.38); color: #6ee7b7; padding: 10px 12px; border-radius: 10px; font-size: 13px; margin-bottom: 14px; }
     .foot { margin-top: 18px; text-align: center; font-size: 13px; color: #94a3b8; }
@@ -64,20 +74,94 @@
       </svg>
     </div>
     <h1>پنل کاربری {{ brand }}</h1>
-    <p>♾️ سرویس‌های بدون محدودیت کاربر — خرید و تمدید مستقیم بدون نیاز به تلگرام</p>
+    <p>♾️ ویژه اعضای تاییدشده در ربات — ورود یک‌باره برای ۹۰ روز</p>
+
+    <div id="js-msg"></div>
     {% if error %}<div class="err">⚠️ {{ error }}</div>{% endif %}
     {% if msg %}<div class="ok">✅ {{ msg }}</div>{% endif %}
-    <form method="post" action="/portal/login">
-      <label>شماره موبایل</label>
-      <input type="text" name="mobile" placeholder="09123456789" required autofocus>
-      <label>رمز عبور پنل وب</label>
-      <input type="password" name="password" required>
-      <button type="submit">ورود به پنل کاربری</button>
-    </form>
+
+    {% if sms_enabled %}
+    <div class="tabs">
+      <button type="button" class="tab active" id="t-otp" onclick="switchTab('otp')">📱 ورود با پیامک</button>
+      <button type="button" class="tab" id="t-pwd" onclick="switchTab('pwd')">🔑 ورود با رمز</button>
+    </div>
+
+    <div id="pane-otp">
+      <div id="otp-step-1">
+        <label>شماره موبایل ثبت‌شده در ربات</label>
+        <input type="tel" id="otp-mobile" placeholder="09123456789" autocomplete="tel">
+        <button type="button" class="primary" id="btn-send-otp" onclick="sendOtp()">ارسال کد تایید پیامکی</button>
+      </div>
+      <div id="otp-step-2" style="display:none;">
+        <label>کد ۶ رقمی پیامک‌شده را وارد کنید</label>
+        <input type="text" id="otp-code" placeholder="123456" inputmode="numeric" autocomplete="one-time-code">
+        <button type="button" class="primary" id="btn-verify-otp" onclick="verifyOtp()">تایید و ورود به پنل</button>
+      </div>
+    </div>
+    {% endif %}
+
+    <div id="pane-pwd" {% if sms_enabled %}style="display:none;"{% endif %}>
+      <form method="post" action="/portal/login">
+        <label>شماره موبایل</label>
+        <input type="tel" name="mobile" placeholder="09123456789" required>
+        <label>رمز عبور پنل وب</label>
+        <input type="password" name="password" required>
+        <button class="primary" type="submit">ورود به پنل کاربری</button>
+      </form>
+    </div>
+
     <div class="foot">
-      عضو جدید هستید یا هنوز رمز پنل وب نساخته‌اید؟<br>
+      هنوز رمز پنل وب نساخته‌اید؟<br>
       <a href="/portal/register">ثبت‌نام / تنظیم رمز عبور پنل وب</a>
     </div>
   </div>
+
+  <script>
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/portal/sw.js', { scope: '/portal' }).catch(() => {});
+    }
+    function switchTab(mode) {
+      document.getElementById('pane-otp').style.display = mode === 'otp' ? 'block' : 'none';
+      document.getElementById('pane-pwd').style.display = mode === 'pwd' ? 'block' : 'none';
+      document.getElementById('t-otp').classList.toggle('active', mode === 'otp');
+      document.getElementById('t-pwd').classList.toggle('active', mode === 'pwd');
+    }
+    function showBoxMsg(text, ok) {
+      document.getElementById('js-msg').innerHTML = '<div class="' + (ok ? 'ok' : 'err') + '">' + (ok ? '✅ ' : '⚠️ ') + text + '</div>';
+    }
+    async function sendOtp() {
+      const mobile = document.getElementById('otp-mobile').value.trim();
+      const btn = document.getElementById('btn-send-otp');
+      btn.disabled = true; btn.innerText = '⏳ در حال ارسال...';
+      try {
+        const fd = new FormData(); fd.append('mobile', mobile);
+        const r = await fetch('/portal/otp/send', { method: 'POST', body: fd });
+        const d = await r.json();
+        if (d.ok) {
+          showBoxMsg(d.msg, true);
+          document.getElementById('otp-step-1').style.display = 'none';
+          document.getElementById('otp-step-2').style.display = 'block';
+          document.getElementById('otp-code').focus();
+        } else {
+          showBoxMsg(d.err || 'خطا در ارسال پیامک', false);
+        }
+      } catch (e) { showBoxMsg('خطا در ارتباط با سرور', false); }
+      finally { btn.disabled = false; btn.innerText = 'ارسال کد تایید پیامکی'; }
+    }
+    async function verifyOtp() {
+      const mobile = document.getElementById('otp-mobile').value.trim();
+      const code = document.getElementById('otp-code').value.trim();
+      const btn = document.getElementById('btn-verify-otp');
+      btn.disabled = true; btn.innerText = '⏳ در حال بررسی...';
+      try {
+        const fd = new FormData(); fd.append('mobile', mobile); fd.append('code', code);
+        const r = await fetch('/portal/otp/verify', { method: 'POST', body: fd });
+        const d = await r.json();
+        if (d.ok) { window.location.href = d.redirect || '/portal'; }
+        else { showBoxMsg(d.err || 'کد اشتباه است', false); }
+      } catch (e) { showBoxMsg('خطا در ارتباط با سرور', false); }
+      finally { btn.disabled = false; btn.innerText = 'تایید و ورود به پنل'; }
+    }
+  </script>
 </body>
 </html>

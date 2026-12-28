@@ -21,6 +21,7 @@ BTN_HISTORY = "🧾 تاریخچه و فاکتور"
 BTN_ACCOUNT = "👤 حساب کاربری"
 BTN_WALLET = "💰 کیف پول"
 BTN_FREE_CREDIT = "🔥 زیرمجموعه‌گیری"
+BTN_WEB_PANEL = "🌐 پنل وب"
 BTN_GUIDE = "🔗 راهنمای اتصال"
 BTN_FREE_TEST = "⌛ تست رایگان"
 BTN_SUPPORT = "💬 پشتیبانی"
@@ -41,7 +42,11 @@ def main_menu_keyboard() -> ReplyKeyboardMarkup:
                 KeyboardButton(text=BTN_WALLET),
                 KeyboardButton(text=BTN_ACCOUNT),
             ],
-            [KeyboardButton(text=BTN_FREE_TEST), KeyboardButton(text=BTN_GUIDE)],
+            [
+                KeyboardButton(text=BTN_FREE_TEST),
+                KeyboardButton(text=BTN_GUIDE),
+                KeyboardButton(text=BTN_WEB_PANEL),
+            ],
             [KeyboardButton(text=BTN_SUPPORT)],
         ],
         resize_keyboard=True,

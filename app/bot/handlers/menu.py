@@ -28,6 +28,7 @@ from app.bot.keyboards import (
     BTN_SERVICES,
     BTN_SUPPORT,
     BTN_WALLET,
+    BTN_WEB_PANEL,
     account_inline_keyboard,
     cancel_keyboard,
     guide_platforms_keyboard,
@@ -433,6 +434,30 @@ async def cb_invoice_view(cb: CallbackQuery) -> None:
 
     await cb.message.answer(text, parse_mode="HTML")
     await cb.answer()
+
+
+@router.message(F.text == BTN_WEB_PANEL)
+async def show_web_panel(message: Message, state: FSMContext) -> None:
+    customer = await ensure_approved_or_start_onboarding(message, state)
+    if not customer:
+        return
+    portal_url = f"{get_settings().public_base_url.rstrip('/')}/portal"
+    kb = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="🌐 ورود به پنل وب (PWA)", url=portal_url)],
+            [InlineKeyboardButton(text="🔑 دریافت / تغییر رمز پنل وب", callback_data="portal_pass")],
+        ]
+    )
+    await message.answer(
+        f"🌐 <b>پنل وب اختصاصی (قابل نصب روی صفحه اصلی گوشی)</b>\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"اگر تلگرام کند یا قطع شد، بدون نیاز به تلگرام مستقیم از مرورگر خرید و تمدید کنید:\n\n"
+        f"🔗 آدرس پنل: {portal_url}\n"
+        f"📱 شماره ورود شما: <code>{customer.mobile or '-'}</code>\n\n"
+        f"📲 <i>پس از باز کردن لینک، گزینه «اضافه به صفحه اصلی / Add to Home Screen» را بزنید تا مثل یک اپلیکیشن همیشه آماده باشد و نیازی به ورود مجدد نباشد.</i>",
+        parse_mode="HTML",
+        reply_markup=kb,
+    )
 
 
 @router.message(F.text == BTN_WALLET)
