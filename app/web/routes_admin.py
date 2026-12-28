@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, File, Form, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import desc, func, or_, select
 
@@ -47,6 +47,20 @@ def build_admin_router(prefix: str = "/admin") -> APIRouter:
             "flash_err": request.query_params.get("err", ""),
             **extra,
         }
+
+    def _reply(request: Request, path_suffix: str, msg: str = "", err: str = "", refresh: bool = False):
+        if request.headers.get("x-pintra-ajax") == "1":
+            return JSONResponse(
+                {"ok": not bool(err), "msg": msg, "err": err, "refresh": refresh},
+                status_code=200 if not err else 400,
+            )
+        from urllib.parse import quote_plus
+        base = f"{prefix}{path_suffix}"
+        if err:
+            return RedirectResponse(url=f"{base}?err={quote_plus(err)}", status_code=303)
+        if msg:
+            return RedirectResponse(url=f"{base}?msg={quote_plus(msg)}", status_code=303)
+        return RedirectResponse(url=base, status_code=303)
 
     # --- Auth ---
     @router.get("/login", response_class=HTMLResponse)
@@ -235,7 +249,7 @@ def build_admin_router(prefix: str = "/admin") -> APIRouter:
                 )
             )
             await session.commit()
-        return RedirectResponse(url=f"{prefix}/plans?msg=پلن+جدید+اضافه+شد", status_code=303)
+        return _reply(request, "/plans", msg="پلن جدید اضافه شد", refresh=True)
 
     @router.post("/plans/{plan_id}/edit")
     async def edit_plan(request: Request, plan_id: int):
@@ -257,7 +271,7 @@ def build_admin_router(prefix: str = "/admin") -> APIRouter:
                 p.price_tomans = int(form.get("price_tomans") or p.price_tomans)
                 p.pasarguard_group_ids = group_ids_str
                 await session.commit()
-        return RedirectResponse(url=f"{prefix}/plans?msg=پلن+ویرایش+شد", status_code=303)
+        return _reply(request, "/plans", msg="تغییرات پلن ذخیره شد", refresh=False)
 
     @router.post("/plans/{plan_id}/toggle")
     async def toggle_plan(request: Request, plan_id: int):
@@ -270,7 +284,7 @@ def build_admin_router(prefix: str = "/admin") -> APIRouter:
             if p:
                 p.is_active = not p.is_active
                 await session.commit()
-        return RedirectResponse(url=f"{prefix}/plans?msg=وضعیت+پلن+تغییر+کرد", status_code=303)
+        return _reply(request, "/plans", msg="وضعیت پلن تغییر کرد", refresh=True)
 
     @router.post("/plans/{plan_id}/delete")
     async def delete_plan(request: Request, plan_id: int):
@@ -283,7 +297,7 @@ def build_admin_router(prefix: str = "/admin") -> APIRouter:
             if p:
                 await session.delete(p)
                 await session.commit()
-        return RedirectResponse(url=f"{prefix}/plans?msg=پلن+حذف+شد", status_code=303)
+        return _reply(request, "/plans", msg="پلن حذف شد", refresh=True)
 
     @router.post("/plans/custom")
     async def update_custom_plan(request: Request):
@@ -311,7 +325,7 @@ def build_admin_router(prefix: str = "/admin") -> APIRouter:
             cfg.max_days = max(cfg.min_days, int(form.get("max_days") or 365))
             cfg.default_group_ids = group_ids_str
             await session.commit()
-        return RedirectResponse(url=f"{prefix}/plans?msg=تعرفه+و+گروه‌های+پلن+دلخواه+ذخیره+شد", status_code=303)
+        return _reply(request, "/plans", msg="تعرفه و گروه‌های پلن دلخواه ذخیره شد", refresh=False)
 
     @router.post("/plans/import-pasarguard")
     async def import_pasarguard_templates(request: Request):
@@ -321,10 +335,7 @@ def build_admin_router(prefix: str = "/admin") -> APIRouter:
         pg = PasarGuardClient()
         tpls = await pg.get_user_templates()
         if not tpls:
-            return RedirectResponse(
-                url=f"{prefix}/plans?err=قالبی+از+پاسارگارد+دریافت+نشد+یا+اتصال+برقرار+نیست",
-                status_code=303,
-            )
+            return _reply(request, "/plans", err="قالبی از پاسارگارد دریافت نشد یا اتصال برقرار نیست")
         factory = get_session_factory()
         added = 0
         async with factory() as session:
@@ -351,9 +362,11 @@ def build_admin_router(prefix: str = "/admin") -> APIRouter:
                 )
                 added += 1
             await session.commit()
-        return RedirectResponse(
-            url=f"{prefix}/plans?msg={added}+قالب+از+پاسارگارد+ایمپورت+شد+(قیمت+را+تنظیم+و+فعال+کنید)",
-            status_code=303,
+        return _reply(
+            request,
+            "/plans",
+            msg=f"{added} قالب از پاسارگارد ایمپورت شد (قیمت را تنظیم و فعال کنید)",
+            refresh=True,
         )
 
     # --- Customers & Pre-Seed / Root Users ---
@@ -412,10 +425,7 @@ def build_admin_router(prefix: str = "/admin") -> APIRouter:
         norm = normalize_mobile(mobile) if mobile.strip() else None
 
         if not norm and tg_int is None:
-            return RedirectResponse(
-                url=f"{prefix}/customers?err=حداقل+شماره+موبایل+یا+آیدی+عددی+تلگرام+را+وارد+کنید",
-                status_code=303,
-            )
+            return _reply(request, "/customers", err="حداقل شماره موبایل یا آیدی عددی تلگرام را وارد کنید")
 
         factory = get_session_factory()
         async with factory() as session:
@@ -424,7 +434,7 @@ def build_admin_router(prefix: str = "/admin") -> APIRouter:
                     await session.execute(select(Customer).where(Customer.mobile == norm))
                 ).scalar_one_or_none()
                 if exists:
-                    return RedirectResponse(url=f"{prefix}/customers?err=این+شماره+موبایل+قبلاً+ثبت+شده+است", status_code=303)
+                    return _reply(request, "/customers", err="این شماره موبایل قبلاً ثبت شده است")
             if tg_int is not None:
                 exists_tg = (
                     await session.execute(select(Customer).where(Customer.telegram_id == tg_int))
@@ -433,13 +443,13 @@ def build_admin_router(prefix: str = "/admin") -> APIRouter:
                     exists_tg.is_approved = True
                     exists_tg.is_banned = False
                     await session.commit()
-                    return RedirectResponse(url=f"{prefix}/customers?msg=کاربر+با+آیدی+عددی+تایید+شد", status_code=303)
+                    return _reply(request, "/customers", msg="کاربر با آیدی عددی تایید شد", refresh=True)
 
             ref_id = None
             if referrer_mobile.strip():
                 ref = await find_referrer_by_mobile(session, referrer_mobile)
                 if not ref:
-                    return RedirectResponse(url=f"{prefix}/customers?err=شماره+معرف+یافت+نشد", status_code=303)
+                    return _reply(request, "/customers", err="شماره معرف یافت نشد")
                 ref_id = ref.id
 
             session.add(
@@ -454,7 +464,7 @@ def build_admin_router(prefix: str = "/admin") -> APIRouter:
                 )
             )
             await session.commit()
-        return RedirectResponse(url=f"{prefix}/customers?msg=کاربر+با+موفقیت+ثبت+شد", status_code=303)
+        return _reply(request, "/customers", msg="کاربر با موفقیت ثبت شد", refresh=True)
 
     @router.post("/customers/{cust_id}/link-vpn")
     async def admin_link_vpn(
@@ -467,7 +477,7 @@ def build_admin_router(prefix: str = "/admin") -> APIRouter:
             return redir
         uname = pasarguard_username.strip()
         if not uname:
-            return RedirectResponse(url=f"{prefix}/customers?err=یوزرنیم+خالی+است", status_code=303)
+            return _reply(request, "/customers", err="یوزرنیم خالی است")
         factory = get_session_factory()
         async with factory() as session:
             existing = (
@@ -478,7 +488,7 @@ def build_admin_router(prefix: str = "/admin") -> APIRouter:
             else:
                 session.add(VpnAccount(customer_id=cust_id, pasarguard_username=uname))
             await session.commit()
-        return RedirectResponse(url=f"{prefix}/customers?msg=سرویس+{uname}+متصل+شد", status_code=303)
+        return _reply(request, "/customers", msg=f"سرویس {uname} متصل شد", refresh=True)
 
     @router.post("/customers/{cust_id}/wallet")
     async def admin_adjust_wallet(
@@ -524,7 +534,7 @@ def build_admin_router(prefix: str = "/admin") -> APIRouter:
             except Exception as exc:
                 logger.warning("Failed sending wallet notification to %s: %s", tg_id_to_notify, exc)
 
-        return RedirectResponse(url=f"{prefix}/customers?msg=کیف+پول+بروزرسانی+و+به+کاربر+اطلاع+داده+شد", status_code=303)
+        return _reply(request, "/customers", msg="کیف پول بروزرسانی و به کاربر اطلاع داده شد", refresh=False)
 
     @router.post("/customers/{cust_id}/ban")
     async def admin_toggle_ban(request: Request, cust_id: int):
@@ -537,7 +547,7 @@ def build_admin_router(prefix: str = "/admin") -> APIRouter:
             if c:
                 c.is_banned = not c.is_banned
                 await session.commit()
-        return RedirectResponse(url=f"{prefix}/customers?msg=وضعیت+کاربر+تغییر+کرد", status_code=303)
+        return _reply(request, "/customers", msg="وضعیت کاربر تغییر کرد", refresh=True)
 
     # --- Referral Tree (درخت معرف‌ها تا نفر اول) ---
     @router.get("/tree", response_class=HTMLResponse)
@@ -618,8 +628,8 @@ def build_admin_router(prefix: str = "/admin") -> APIRouter:
             bot = getattr(request.app.state, "bot", None)
             ok, msg = await fulfill_paid_order(session, order, inv, bot=bot)
         if ok:
-            return RedirectResponse(url=f"{prefix}/orders?msg=سفارش+با+موفقیت+فعال+شد", status_code=303)
-        return RedirectResponse(url=f"{prefix}/orders?err={msg[:120]}", status_code=303)
+            return _reply(request, "/orders", msg="سفارش با موفقیت فعال شد", refresh=True)
+        return _reply(request, "/orders", err=msg[:120])
 
     # --- Backup & Restore ---
     @router.get("/backup", response_class=HTMLResponse)
@@ -657,8 +667,8 @@ def build_admin_router(prefix: str = "/admin") -> APIRouter:
         bot = getattr(request.app.state, "bot", None)
         ok, msg = await send_backup_to_telegram(bot, reason="بکاپ دستی از پنل ادمین")
         if ok:
-            return RedirectResponse(url=f"{prefix}/backup?msg={msg}", status_code=303)
-        return RedirectResponse(url=f"{prefix}/backup?err={msg}", status_code=303)
+            return _reply(request, "/backup", msg=msg, refresh=True)
+        return _reply(request, "/backup", err=msg)
 
     @router.post("/backup/restore")
     async def backup_restore(request: Request, file: UploadFile = File(...)):
@@ -668,8 +678,8 @@ def build_admin_router(prefix: str = "/admin") -> APIRouter:
         raw = await file.read()
         ok, msg = await restore_from_bytes(raw, filename=file.filename or "backup.db.gz")
         if ok:
-            return RedirectResponse(url=f"{prefix}/backup?msg={msg}", status_code=303)
-        return RedirectResponse(url=f"{prefix}/backup?err={msg}", status_code=303)
+            return _reply(request, "/backup", msg=msg, refresh=True)
+        return _reply(request, "/backup", err=msg)
 
     # --- Settings & Manual Monitor Trigger ---
     @router.get("/settings", response_class=HTMLResponse)
@@ -730,7 +740,7 @@ def build_admin_router(prefix: str = "/admin") -> APIRouter:
             }
             for k, v in updates.items():
                 await set_setting(session, k, v)
-        return RedirectResponse(url=f"{prefix}/settings?msg=تنظیمات+ذخیره+شد", status_code=303)
+        return _reply(request, "/settings", msg="تنظیمات با موفقیت ذخیره شد", refresh=False)
 
     @router.post("/monitor/run")
     async def run_monitor_now(request: Request):
@@ -742,9 +752,6 @@ def build_admin_router(prefix: str = "/admin") -> APIRouter:
         factory = get_session_factory()
         async with factory() as session:
             count = await check_all_accounts_for_next_plan(session, pg, bot=bot)
-        return RedirectResponse(
-            url=f"{prefix}?msg=بررسی+انجام+شد+({count}+نوتیف+ارسال+شد)",
-            status_code=303,
-        )
+        return _reply(request, "", msg=f"بررسی انجام شد ({count} نوتیف ارسال شد)", refresh=True)
 
     return router

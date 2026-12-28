@@ -349,6 +349,17 @@ async def test_novinopay_callback_and_admin_auth(isolated_env: Path):
         assert r_tree.headers.get("x-content-type-options") == "nosniff"
         assert r_tree.headers.get("x-robots-tag") == "noindex, nofollow"
 
+        # 5. Headless AJAX save returns instant JSON without full-page redirect
+        r_ajax = client.post(
+            "/admin/plans/custom",
+            data={"enabled": "on", "price_per_gb": "16000", "price_per_day": "3500"},
+            headers={"X-Pintra-Ajax": "1"},
+        )
+        assert r_ajax.status_code == 200
+        j = r_ajax.json()
+        assert j["ok"] is True
+        assert j["refresh"] is False
+
 
 async def test_low_traffic_thresholds_1gb_500mb_300mb(isolated_env: Path):
     factory = get_session_factory()
