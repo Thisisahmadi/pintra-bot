@@ -102,26 +102,21 @@ if [ -z "$APP_PORT" ]; then
   APP_PORT=$(pick_random_free_port)
 fi
 echo ""
-echo "[*] Ports 80, 443, 8080 are NOT required — Pintra Bot runs on any free random port."
+echo "[*] Choose any free port (e.g. 443, 8080, 8443, or the auto-picked random port)."
 while true; do
-  read -r -p "Random/custom port [auto-picked free port: ${APP_PORT}]: " INPUT_PORT
+  read -r -p "Panel & callback port [auto-picked free port: ${APP_PORT}]: " INPUT_PORT
   APP_PORT="${INPUT_PORT:-$APP_PORT}"
-  if ! [[ "$APP_PORT" =~ ^[0-9]+$ ]] || [ "$APP_PORT" -lt 1024 ] || [ "$APP_PORT" -gt 65535 ]; then
-    echo "[WARN] Enter a valid port between 1024 and 65535."
-    APP_PORT=$(pick_random_free_port)
-    continue
-  fi
-  if [ "$APP_PORT" = "80" ] || [ "$APP_PORT" = "443" ] || [ "$APP_PORT" = "8080" ]; then
-    echo "[WARN] Port ${APP_PORT} is reserved/blocked; choose a random high port."
+  if ! [[ "$APP_PORT" =~ ^[0-9]+$ ]] || [ "$APP_PORT" -lt 1 ] || [ "$APP_PORT" -gt 65535 ]; then
+    echo "[WARN] Enter a valid port between 1 and 65535."
     APP_PORT=$(pick_random_free_port)
     continue
   fi
   if port_in_use_by_other "$APP_PORT"; then
-    echo "[WARN] Port ${APP_PORT} is already in use! Picking another free port..."
+    echo "[WARN] Port ${APP_PORT} is already in use by another process! Choose a free port."
     APP_PORT=$(pick_random_free_port)
     continue
   fi
-  echo "[OK] Port ${APP_PORT} is available."
+  echo "[OK] Port ${APP_PORT} is free and available."
   break
 done
 
