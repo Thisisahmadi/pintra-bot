@@ -490,6 +490,21 @@ def build_admin_router(prefix: str = "/admin") -> APIRouter:
             await session.commit()
         return _reply(request, "/customers", msg=f"سرویس {uname} متصل شد", refresh=True)
 
+    @router.post("/customers/{cust_id}/unlink-vpn/{acc_id}")
+    async def admin_unlink_vpn(request: Request, cust_id: int, acc_id: int):
+        redir = require_admin_redirect(request)
+        if redir:
+            return redir
+        factory = get_session_factory()
+        async with factory() as session:
+            acc = await session.get(VpnAccount, acc_id)
+            if acc and acc.customer_id == cust_id:
+                uname = acc.pasarguard_username
+                await session.delete(acc)
+                await session.commit()
+                return _reply(request, "/customers", msg=f"اتصال سرویس {uname} از این کاربر حذف شد", refresh=True)
+        return _reply(request, "/customers", err="سرویس مورد نظر یافت نشد")
+
     @router.post("/customers/{cust_id}/wallet")
     async def admin_adjust_wallet(
         request: Request,

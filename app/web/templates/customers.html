@@ -55,11 +55,18 @@
             {% endif %}
           </td>
           <td>
+            <div class="row-inline" style="gap:6px;">
             {% for acc in acc_by_cust.get(c.id, []) %}
-              <span class="badge b-info ltr" style="margin:2px;">{{ acc.pasarguard_username }}</span>
+              <span class="badge b-info" style="gap:6px;">
+                <span class="ltr">{{ acc.pasarguard_username }}</span>
+                <form method="post" action="{{ admin_path }}/customers/{{ c.id }}/unlink-vpn/{{ acc.id }}" style="margin:0;display:inline;" onsubmit="return confirm('اتصال سرویس {{ acc.pasarguard_username }} از این کاربر حذف شود؟ (در پاسارگارد حذف نمی‌شود)')">
+                  <button type="submit" title="حذف اتصال سرویس" style="background:none;border:none;color:#fda4af;cursor:pointer;padding:0 2px;font-weight:800;font-size:13px;line-height:1;">×</button>
+                </form>
+              </span>
             {% else %}
               <span style="color:var(--muted);">—</span>
             {% endfor %}
+            </div>
             <form method="post" action="{{ admin_path }}/customers/{{ c.id }}/link-vpn" class="row-inline" style="margin-top:6px;">
               <input type="text" name="pasarguard_username" placeholder="اتصال یوزرنیم..." style="width:130px;padding:4px 8px;font-size:12px;">
               <button class="btn btn-sm btn-ghost" type="submit">لینک</button>
