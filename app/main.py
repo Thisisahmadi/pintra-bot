@@ -15,6 +15,7 @@ from app.db.database import dispose_engine, get_session_factory, get_setting, in
 from app.services.backup import send_backup_to_telegram
 from app.services.monitor import check_all_accounts_for_next_plan
 from app.services.novinopay import NovinoPayClient
+from app.services.orders import reconcile_recent_pending_invoices
 from app.services.pasarguard import PasarGuardClient
 from app.web.routes_admin import build_admin_router
 from app.web.routes_payment import router as payment_router
@@ -67,11 +68,30 @@ def create_app(start_background: bool = True) -> FastAPI:
                 if enabled and app.state.bot is not None:
                     await send_backup_to_telegram(app.state.bot, reason="بکاپ خودکار شبانه")
 
+            async def _reconcile_payments_job():
+                factory = get_session_factory()
+                async with factory() as session:
+                    count = await reconcile_recent_pending_invoices(
+                        session,
+                        novino_client=app.state.novino_client,
+                        pg_client=app.state.pg_client,
+                        bot=app.state.bot,
+                    )
+                    if count:
+                        logger.info("Auto-verified and provisioned %d pending invoice(s).", count)
+
             scheduler.add_job(
                 _monitor_job,
                 "interval",
                 seconds=max(15, settings.monitor_interval_seconds),
                 id="next_plan_monitor",
+                replace_existing=True,
+            )
+            scheduler.add_job(
+                _reconcile_payments_job,
+                "interval",
+                seconds=90,
+                id="reconcile_pending_payments",
                 replace_existing=True,
             )
             if settings.backup_enabled:

@@ -51,6 +51,10 @@
             <form method="post" action="{{ admin_path }}/orders/{{ o.id }}/retry">
               <button class="btn btn-sm btn-ok" type="submit">🔁 فعال‌سازی مجدد</button>
             </form>
+            {% elif inv and inv.authority and o.status in ['pending', 'cancelled'] %}
+            <form method="post" action="{{ admin_path }}/orders/{{ o.id }}/verify">
+              <button class="btn btn-sm" type="submit">🔍 استعلام و تایید از درگاه</button>
+            </form>
             {% endif %}
           </td>
         </tr>

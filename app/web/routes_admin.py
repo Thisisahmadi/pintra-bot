@@ -14,7 +14,7 @@ from app.db.database import get_all_settings, get_session_factory, set_setting
 from app.db.models import CustomPlanConfig, Customer, Invoice, NotificationLog, Order, Plan, VpnAccount
 from app.services.backup import create_backup_file, restore_from_bytes, send_backup_to_telegram
 from app.services.monitor import check_all_accounts_for_next_plan
-from app.services.orders import fulfill_paid_order
+from app.services.orders import fulfill_paid_order, verify_and_fulfill_pending_invoice
 from app.services.pasarguard import PasarGuardClient
 from app.services.referral import build_referral_tree, find_referrer_by_mobile, get_ancestry_chain
 from app.utils import format_tomans, generate_referral_code, normalize_mobile, to_jalali_str
@@ -645,6 +645,28 @@ def build_admin_router(prefix: str = "/admin") -> APIRouter:
         if ok:
             return _reply(request, "/orders", msg="سفارش با موفقیت فعال شد", refresh=True)
         return _reply(request, "/orders", err=msg[:120])
+
+    @router.post("/orders/{order_id}/verify")
+    async def verify_order_gateway(request: Request, order_id: int):
+        redir = require_admin_redirect(request)
+        if redir:
+            return redir
+        factory = get_session_factory()
+        async with factory() as session:
+            inv = (
+                await session.execute(select(Invoice).where(Invoice.order_id == order_id))
+            ).scalar_one_or_none()
+            if not inv:
+                return _reply(request, "/orders", err="فاکتور این سفارش یافت نشد")
+            bot = getattr(request.app.state, "bot", None)
+            pg = getattr(request.app.state, "pg_client", None)
+            novino = getattr(request.app.state, "novino_client", None)
+            ok, msg = await verify_and_fulfill_pending_invoice(
+                session, inv, novino_client=novino, pg_client=pg, bot=bot
+            )
+        if ok:
+            return _reply(request, "/orders", msg=msg, refresh=True)
+        return _reply(request, "/orders", err=msg[:140])
 
     # --- Backup & Restore ---
     @router.get("/backup", response_class=HTMLResponse)

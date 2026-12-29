@@ -42,7 +42,12 @@ from app.config import get_settings
 from app.db.database import get_session_factory, get_setting
 from app.db.models import Customer, Invoice, Order, VpnAccount
 from app.services.backup import send_backup_to_telegram
-from app.services.orders import create_order_and_payment, format_invoice_text, order_type_label
+from app.services.orders import (
+    create_order_and_payment,
+    format_invoice_text,
+    order_type_label,
+    verify_and_fulfill_pending_invoice,
+)
 from app.services.pasarguard import PasarGuardClient
 from app.utils import (
     format_bytes_gb,
@@ -345,6 +350,11 @@ async def cb_invoice_view(cb: CallbackQuery) -> None:
         if not order or order.customer_id != customer.id:
             await cb.answer("دسترسی غیرمجاز.", show_alert=True)
             return
+        # If still pending with gateway authority, actively verify with NovinoPay right now
+        if inv.status in ("pending", "verification_failed") and inv.authority:
+            await verify_and_fulfill_pending_invoice(session, inv, bot=cb.bot)
+            await session.refresh(order)
+            await session.refresh(inv)
         brand = await get_setting(session, "brand_name", "پینترا نت (Pintra)")
         text = format_invoice_text(order, inv, brand)
 

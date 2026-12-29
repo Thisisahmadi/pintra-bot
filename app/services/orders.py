@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Optional, Tuple
 
 from sqlalchemy import func, select
@@ -350,3 +350,80 @@ async def fulfill_paid_order(
                 pass
 
     return True, "سفارش با موفقیت پرداخت و روی سرور پاسارگارد فعال شد."
+
+
+async def verify_and_fulfill_pending_invoice(
+    session: AsyncSession,
+    invoice: Invoice,
+    *,
+    novino_client: Optional[NovinoPayClient] = None,
+    pg_client: Optional[PasarGuardClient] = None,
+    bot: Any = None,
+) -> Tuple[bool, str]:
+    """
+    Actively queries NovinoPay verification API for a pending/failed invoice.
+    If paid (status 100/101), marks paid and immediately provisions the service.
+    """
+    order = await session.get(Order, invoice.order_id)
+    if not order:
+        return False, "سفارش مرتبط یافت نشد."
+    if order.status == "provisioned":
+        return True, "این سفارش قبلاً فعال شده است."
+    if invoice.status == "paid":
+        return await fulfill_paid_order(session, order, invoice, pg_client=pg_client, bot=bot)
+    if not invoice.authority:
+        return False, "این فاکتور کد رهگیری درگاه (Authority) ندارد."
+
+    novino = novino_client or NovinoPayClient()
+    vres = await novino.verify_payment(authority=invoice.authority, amount_rials=invoice.amount_rials)
+    if not vres.success:
+        return False, vres.message
+
+    invoice.status = "paid"
+    invoice.ref_id = vres.ref_id or invoice.trans_id or ""
+    invoice.card_pan = vres.card_pan
+    invoice.paid_at = datetime.now(timezone.utc)
+    invoice.failed_reason = None
+    order.status = "paid"
+    await session.commit()
+
+    return await fulfill_paid_order(session, order, invoice, pg_client=pg_client, bot=bot)
+
+
+async def reconcile_recent_pending_invoices(
+    session: AsyncSession,
+    novino_client: Optional[NovinoPayClient] = None,
+    pg_client: Optional[PasarGuardClient] = None,
+    bot: Any = None,
+    lookback_hours: int = 24,
+) -> int:
+    """
+    Background safety net: auto-verifies pending/verification_failed invoices
+    in case the user closed the browser or callback redirect failed after paying.
+    """
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=lookback_hours)
+    invs = (
+        await session.execute(
+            select(Invoice).where(
+                Invoice.status.in_(["pending", "verification_failed"]),
+                Invoice.authority.is_not(None),
+                Invoice.created_at >= cutoff,
+            )
+        )
+    ).scalars().all()
+
+    recovered = 0
+    for inv in invs:
+        try:
+            ok, _ = await verify_and_fulfill_pending_invoice(
+                session,
+                inv,
+                novino_client=novino_client,
+                pg_client=pg_client,
+                bot=bot,
+            )
+            if ok:
+                recovered += 1
+        except Exception as exc:
+            logger.warning("Pending invoice reconcile error (%s): %s", inv.invoice_code, exc)
+    return recovered
