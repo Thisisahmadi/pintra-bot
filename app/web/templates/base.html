@@ -448,6 +448,74 @@
         endBar();
       }
     });
+
+    // Live AJAX user search autocomplete (works seamlessly with PJAX navigation)
+    let searchTimer = null;
+    async function runUserSearch(inputEl) {
+      const wrap = inputEl.closest('[data-user-search-url]');
+      if (!wrap) return;
+      const listEl = wrap.querySelector('#single-target-list');
+      const url = wrap.dataset.userSearchUrl + '?q=' + encodeURIComponent(inputEl.value.trim());
+      try {
+        const res = await fetch(url, { credentials: 'same-origin' });
+        const data = await res.json();
+        const items = data.items || [];
+        if (!items.length) {
+          listEl.innerHTML = '<div class="ac-item" style="color:#94a3b8;cursor:default;">کاربری یافت نشد</div>';
+        } else {
+          listEl.innerHTML = items.map(u => {
+            const vpns = u.vpns && u.vpns.length ? ' <span class="badge b-info ltr">' + u.vpns.join(', ') + '</span>' : '';
+            return '<div class="ac-item" data-pick-id="' + u.id + '" data-pick-label="' + u.full_name.replace(/"/g, '&quot;') + ' — ' + u.mobile + '">'
+              + '<div><b>' + u.full_name + '</b>' + vpns + '<br><small class="ltr" style="color:#94a3b8;">' + u.mobile + ' | TG: ' + u.telegram_id + '</small></div>'
+              + '<span class="badge b-ok">انتخاب</span>'
+              + '</div>';
+          }).join('');
+        }
+        listEl.style.display = 'block';
+      } catch (e) {}
+    }
+
+    document.addEventListener('input', (e) => {
+      if (e.target && e.target.id === 'single-target-search') {
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(() => runUserSearch(e.target), 180);
+      }
+    });
+    document.addEventListener('focusin', (e) => {
+      if (e.target && e.target.id === 'single-target-search') {
+        runUserSearch(e.target);
+      }
+    });
+    document.addEventListener('click', (e) => {
+      const pick = e.target.closest('[data-pick-id]');
+      if (pick) {
+        const wrap = pick.closest('[data-user-search-url]');
+        const hid = document.getElementById('single-target-id');
+        const inp = document.getElementById('single-target-search');
+        const chip = document.getElementById('single-target-chip');
+        const chipTxt = document.getElementById('single-target-chip-text');
+        const listEl = document.getElementById('single-target-list');
+        if (hid) hid.value = pick.dataset.pickId;
+        if (chipTxt) chipTxt.textContent = '👤 ' + pick.dataset.pickLabel;
+        if (chip) chip.style.display = 'flex';
+        if (inp) inp.style.display = 'none';
+        if (listEl) listEl.style.display = 'none';
+        return;
+      }
+      if (e.target && e.target.id === 'single-target-clear') {
+        const hid = document.getElementById('single-target-id');
+        const inp = document.getElementById('single-target-search');
+        const chip = document.getElementById('single-target-chip');
+        if (hid) hid.value = '';
+        if (chip) chip.style.display = 'none';
+        if (inp) { inp.style.display = 'block'; inp.value = ''; inp.focus(); }
+        return;
+      }
+      const listEl = document.getElementById('single-target-list');
+      if (listEl && !e.target.closest('[data-user-search-url]')) {
+        listEl.style.display = 'none';
+      }
+    });
   })();
   </script>
 </body>

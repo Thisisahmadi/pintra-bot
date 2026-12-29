@@ -793,6 +793,66 @@ def build_admin_router(prefix: str = "/admin") -> APIRouter:
         return _reply(request, "", msg=f"بررسی انجام شد ({count} نوتیف ارسال شد)", refresh=True)
 
     # --- Messaging (Single & Broadcast) ---
+    @router.get("/api/customers/search")
+    async def api_search_customers(request: Request, q: str = ""):
+        if require_admin_redirect(request):
+            return JSONResponse({"items": []}, status_code=401)
+        term = q.strip()
+        factory = get_session_factory()
+        async with factory() as session:
+            stmt = (
+                select(Customer)
+                .where(
+                    Customer.telegram_id.is_not(None),
+                    Customer.is_approved.is_(True),
+                    Customer.is_banned.is_(False),
+                )
+                .order_by(desc(Customer.id))
+            )
+            if term:
+                like = f"%{term}%"
+                vpn_cids = (
+                    await session.execute(
+                        select(VpnAccount.customer_id).where(
+                            VpnAccount.pasarguard_username.ilike(like)
+                        )
+                    )
+                ).scalars().all()
+                conds = [
+                    Customer.full_name.ilike(like),
+                    Customer.mobile.ilike(like),
+                    Customer.telegram_username.ilike(like),
+                ]
+                if term.isdigit():
+                    conds.append(Customer.telegram_id == int(term))
+                if vpn_cids:
+                    conds.append(Customer.id.in_(vpn_cids))
+                stmt = stmt.where(or_(*conds))
+
+            rows = (await session.execute(stmt.limit(15))).scalars().all()
+            cids = [c.id for c in rows]
+            vpn_map: dict[int, list[str]] = {}
+            if cids:
+                accs = (
+                    await session.execute(
+                        select(VpnAccount).where(VpnAccount.customer_id.in_(cids))
+                    )
+                ).scalars().all()
+                for a in accs:
+                    vpn_map.setdefault(a.customer_id, []).append(a.pasarguard_username)
+
+        items = [
+            {
+                "id": c.id,
+                "full_name": c.full_name or "بدون نام",
+                "mobile": c.mobile or "—",
+                "telegram_id": c.telegram_id,
+                "vpns": vpn_map.get(c.id, []),
+            }
+            for c in rows
+        ]
+        return JSONResponse({"items": items})
+
     @router.get("/messages", response_class=HTMLResponse)
     async def messages_page(request: Request):
         redir = require_admin_redirect(request)
@@ -800,21 +860,19 @@ def build_admin_router(prefix: str = "/admin") -> APIRouter:
             return redir
         factory = get_session_factory()
         async with factory() as session:
-            tg_customers = (
+            tg_count = (
                 await session.execute(
-                    select(Customer)
-                    .where(
+                    select(func.count(Customer.id)).where(
                         Customer.telegram_id.is_not(None),
                         Customer.is_approved.is_(True),
                         Customer.is_banned.is_(False),
                     )
-                    .order_by(desc(Customer.id))
                 )
-            ).scalars().all()
+            ).scalar_one()
         return templates.TemplateResponse(
             request,
             "messages.html",
-            _ctx(request, "messages", tg_customers=tg_customers),
+            _ctx(request, "messages", tg_count=tg_count),
         )
 
     @router.post("/messages/send")

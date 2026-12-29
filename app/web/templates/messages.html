@@ -1,31 +1,63 @@
 {% extends "base.html" %}
 {% block title %}ارسال پیام — پینترا بات{% endblock %}
 {% block content %}
+<style>
+  .ac-wrap { position: relative; }
+  .ac-list {
+    position: absolute; top: 100%; right: 0; left: 0; z-index: 50;
+    margin-top: 6px; max-height: 260px; overflow-y: auto;
+    background: rgba(11, 17, 32, 0.96);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border: 1px solid rgba(56, 189, 248, 0.3);
+    border-radius: 12px;
+    box-shadow: 0 20px 44px -10px rgba(0, 0, 0, 0.85);
+    display: none;
+  }
+  .ac-item {
+    padding: 10px 13px; cursor: pointer; border-bottom: 1px solid rgba(148,163,184,.12);
+    display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
+    transition: background .14s ease;
+  }
+  .ac-item:last-child { border-bottom: none; }
+  .ac-item:hover { background: rgba(56, 189, 248, 0.14); }
+  .ac-chip {
+    display: none; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 9px 13px; border-radius: 10px;
+    background: rgba(16, 185, 129, 0.14); border: 1px solid rgba(16, 185, 129, 0.38);
+    color: #6ee7b7; font-size: 13.5px; font-weight: 600;
+  }
+  .ac-chip button {
+    background: none; border: none; color: #fda4af; cursor: pointer;
+    font-size: 16px; font-weight: 800; padding: 0 4px;
+  }
+</style>
+
 <div class="topbar">
   <h1>📢 ارسال پیام به کاربران (تکی و همگانی)</h1>
-  <span class="badge b-info">👥 کاربران قابل دسترس در تلگرام: {{ tg_customers|length }} نفر</span>
+  <span class="badge b-info">👥 کاربران قابل دسترس در تلگرام: {{ tg_count }} نفر</span>
 </div>
 
 <div class="grid grid-2">
   <div class="card">
-    <h2>👤 ارسال پیام تکی</h2>
+    <h2>👤 ارسال پیام تکی (جستجوی زنده AJAX)</h2>
     <p style="font-size:13px;color:var(--muted);margin-top:0;">
-      انتخاب یک کاربر مشخص و ارسال پیام مستقیم در ربات تلگرام (پشتیبانی از تگ‌های <code>&lt;b&gt;</code> و لینک).
+      نام، شماره موبایل، آیدی عددی تلگرام یا نام سرویس پاسارگارد کاربر را تایپ کنید تا بلافاصله پیدا شود.
     </p>
     <form method="post" action="{{ admin_path }}/messages/send">
-      <div class="field">
-        <label>گیرنده</label>
-        <select name="target" required>
-          {% for c in tg_customers %}
-            <option value="{{ c.id }}">{{ c.full_name or 'بدون نام' }} — {{ c.mobile or 'بدون موبایل' }} (TG: {{ c.telegram_id }})</option>
-          {% else %}
-            <option value="">هیچ کاربر دارای تلگرام ثبت نشده است</option>
-          {% endfor %}
-        </select>
+      <input type="hidden" name="target" id="single-target-id" value="" required>
+      <div class="field ac-wrap" data-user-search-url="{{ admin_path }}/api/customers/search">
+        <label>جستجو و انتخاب کاربر</label>
+        <input type="text" id="single-target-search" placeholder="نام، 0912...، آیدی تلگرام یا یوزرنیم سرویس..." autocomplete="off">
+        <div id="single-target-chip" class="ac-chip">
+          <span id="single-target-chip-text"></span>
+          <button type="button" id="single-target-clear" title="تغییر کاربر">×</button>
+        </div>
+        <div id="single-target-list" class="ac-list"></div>
       </div>
       <div class="field">
         <label>متن پیام</label>
-        <textarea name="text" rows="5" placeholder="متن پیام خود را بنویسید..." required></textarea>
+        <textarea name="text" rows="5" placeholder="متن پیام خود را بنویسید (پشتیبانی از <b>بولد</b> و لینک)..." required></textarea>
       </div>
       <button class="btn" type="submit">✈️ ارسال پیام تکی</button>
     </form>
@@ -34,15 +66,15 @@
   <div class="card">
     <h2>📣 ارسال پیام همگانی (سراسری)</h2>
     <p style="font-size:13px;color:var(--muted);margin-top:0;">
-      ارسال همزمان به تمام <b>{{ tg_customers|length }}</b> کاربر تاییدشده و فعال در تلگرام با مدیریت خودکار محدودیت تلگرام.
+      ارسال همزمان به تمام <b>{{ tg_count }}</b> کاربر تاییدشده و فعال در تلگرام با مدیریت خودکار محدودیت تلگرام.
     </p>
-    <form method="post" action="{{ admin_path }}/messages/send" onsubmit="return confirm('آیا از ارسال این پیام به همه {{ tg_customers|length }} کاربر مطمئن هستید؟')">
+    <form method="post" action="{{ admin_path }}/messages/send" onsubmit="return confirm('آیا از ارسال این پیام به همه {{ tg_count }} کاربر مطمئن هستید؟')">
       <input type="hidden" name="target" value="all">
       <div class="field">
         <label>متن پیام همگانی</label>
         <textarea name="text" rows="5" placeholder="مثلاً: اطلاعیه مهم درباره بروزرسانی سرورها..." required></textarea>
       </div>
-      <button class="btn btn-ok" type="submit">📢 ارسال به همه کاربران ({{ tg_customers|length }} نفر)</button>
+      <button class="btn btn-ok" type="submit">📢 ارسال به همه کاربران ({{ tg_count }} نفر)</button>
     </form>
   </div>
 </div>
