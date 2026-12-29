@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from pathlib import Path
 from typing import Optional
@@ -790,5 +791,86 @@ def build_admin_router(prefix: str = "/admin") -> APIRouter:
         async with factory() as session:
             count = await check_all_accounts_for_next_plan(session, pg, bot=bot)
         return _reply(request, "", msg=f"بررسی انجام شد ({count} نوتیف ارسال شد)", refresh=True)
+
+    # --- Messaging (Single & Broadcast) ---
+    @router.get("/messages", response_class=HTMLResponse)
+    async def messages_page(request: Request):
+        redir = require_admin_redirect(request)
+        if redir:
+            return redir
+        factory = get_session_factory()
+        async with factory() as session:
+            tg_customers = (
+                await session.execute(
+                    select(Customer)
+                    .where(
+                        Customer.telegram_id.is_not(None),
+                        Customer.is_approved.is_(True),
+                        Customer.is_banned.is_(False),
+                    )
+                    .order_by(desc(Customer.id))
+                )
+            ).scalars().all()
+        return templates.TemplateResponse(
+            request,
+            "messages.html",
+            _ctx(request, "messages", tg_customers=tg_customers),
+        )
+
+    @router.post("/messages/send")
+    async def send_admin_message(
+        request: Request,
+        target: str = Form("all"),
+        text: str = Form(...),
+    ):
+        redir = require_admin_redirect(request)
+        if redir:
+            return redir
+        msg_text = text.strip()
+        if not msg_text:
+            return _reply(request, "/messages", err="متن پیام نمی‌تواند خالی باشد")
+        bot = getattr(request.app.state, "bot", None)
+        if bot is None:
+            return _reply(request, "/messages", err="ربات تلگرام فعال نیست")
+
+        factory = get_session_factory()
+        async with factory() as session:
+            if target == "all":
+                recipients = (
+                    await session.execute(
+                        select(Customer).where(
+                            Customer.telegram_id.is_not(None),
+                            Customer.is_approved.is_(True),
+                            Customer.is_banned.is_(False),
+                        )
+                    )
+                ).scalars().all()
+            elif target.isdigit():
+                c = await session.get(Customer, int(target))
+                recipients = [c] if (c and c.telegram_id) else []
+            else:
+                recipients = []
+
+        if not recipients:
+            return _reply(request, "/messages", err="هیچ کاربر دارای تلگرام برای ارسال یافت نشد")
+
+        sent = 0
+        failed = 0
+        for c in recipients:
+            try:
+                await bot.send_message(c.telegram_id, msg_text, parse_mode="HTML")
+                sent += 1
+            except Exception as exc:
+                logger.warning("Admin broadcast failed for tg=%s: %s", c.telegram_id, exc)
+                failed += 1
+            if len(recipients) > 1:
+                await asyncio.sleep(0.05)
+
+        if sent == 0:
+            return _reply(request, "/messages", err=f"ارسال ناموفق بود ({failed} خطا)")
+        summary = f"پیام با موفقیت به {sent} کاربر ارسال شد"
+        if failed:
+            summary += f" ({failed} ناموفق)"
+        return _reply(request, "/messages", msg=summary, refresh=False)
 
     return router

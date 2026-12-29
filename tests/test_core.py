@@ -360,6 +360,16 @@ async def test_novinopay_callback_and_admin_auth(isolated_env: Path):
         assert j["ok"] is True
         assert j["refresh"] is False
 
+        # 6. Admin Broadcast & Single Message via headless AJAX
+        r_msg = client.post(
+            "/admin/messages/send",
+            data={"target": "all", "text": "<b>اطلاعیه تست</b>"},
+            headers={"X-Pintra-Ajax": "1"},
+        )
+        assert r_msg.status_code == 200
+        assert r_msg.json()["ok"] is True
+        assert any("اطلاعیه تست" in m[1] for m in fake_bot.sent)
+
 
 async def test_low_traffic_thresholds_1gb_500mb_300mb(isolated_env: Path):
     factory = get_session_factory()

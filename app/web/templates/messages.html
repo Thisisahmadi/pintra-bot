@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}ارسال پیام — پینترا بات{% endblock %}
+{% block content %}
+<div class="topbar">
+  <h1>📢 ارسال پیام به کاربران (تکی و همگانی)</h1>
+  <span class="badge b-info">👥 کاربران قابل دسترس در تلگرام: {{ tg_customers|length }} نفر</span>
+</div>
+
+<div class="grid grid-2">
+  <div class="card">
+    <h2>👤 ارسال پیام تکی</h2>
+    <p style="font-size:13px;color:var(--muted);margin-top:0;">
+      انتخاب یک کاربر مشخص و ارسال پیام مستقیم در ربات تلگرام (پشتیبانی از تگ‌های <code>&lt;b&gt;</code> و لینک).
+    </p>
+    <form method="post" action="{{ admin_path }}/messages/send">
+      <div class="field">
+        <label>گیرنده</label>
+        <select name="target" required>
+          {% for c in tg_customers %}
+            <option value="{{ c.id }}">{{ c.full_name or 'بدون نام' }} — {{ c.mobile or 'بدون موبایل' }} (TG: {{ c.telegram_id }})</option>
+          {% else %}
+            <option value="">هیچ کاربر دارای تلگرام ثبت نشده است</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label>متن پیام</label>
+        <textarea name="text" rows="5" placeholder="متن پیام خود را بنویسید..." required></textarea>
+      </div>
+      <button class="btn" type="submit">✈️ ارسال پیام تکی</button>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2>📣 ارسال پیام همگانی (سراسری)</h2>
+    <p style="font-size:13px;color:var(--muted);margin-top:0;">
+      ارسال همزمان به تمام <b>{{ tg_customers|length }}</b> کاربر تاییدشده و فعال در تلگرام با مدیریت خودکار محدودیت تلگرام.
+    </p>
+    <form method="post" action="{{ admin_path }}/messages/send" onsubmit="return confirm('آیا از ارسال این پیام به همه {{ tg_customers|length }} کاربر مطمئن هستید؟')">
+      <input type="hidden" name="target" value="all">
+      <div class="field">
+        <label>متن پیام همگانی</label>
+        <textarea name="text" rows="5" placeholder="مثلاً: اطلاعیه مهم درباره بروزرسانی سرورها..." required></textarea>
+      </div>
+      <button class="btn btn-ok" type="submit">📢 ارسال به همه کاربران ({{ tg_customers|length }} نفر)</button>
+    </form>
+  </div>
+</div>
+{% endblock %}
