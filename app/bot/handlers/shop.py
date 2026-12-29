@@ -59,12 +59,53 @@ async def _send_plans_menu(target_msg: Message, mode: str = "new", target_userna
     )
 
 
-@router.message(F.text.in_({BTN_BUY, BTN_PLANS}))
-async def show_plans(message: Message, state: FSMContext) -> None:
+@router.message(F.text == BTN_BUY)
+async def show_buy_new(message: Message, state: FSMContext) -> None:
     customer = await ensure_approved_or_start_onboarding(message, state)
     if not customer:
         return
     await _send_plans_menu(message, mode="new", target_username="")
+
+
+@router.message(F.text == BTN_PLANS)
+async def show_plans(message: Message, state: FSMContext) -> None:
+    customer = await ensure_approved_or_start_onboarding(message, state)
+    if not customer:
+        return
+    factory = get_session_factory()
+    async with factory() as session:
+        accounts = (
+            await session.execute(
+                select(VpnAccount)
+                .where(VpnAccount.customer_id == customer.id)
+                .order_by(VpnAccount.id.desc())
+            )
+        ).scalars().all()
+    if accounts:
+        rows = [
+            [
+                InlineKeyboardButton(
+                    text=f"♻️ تمدید سرویس فعلی ({acc.pasarguard_username})",
+                    callback_data=f"svc_renew:{acc.pasarguard_username}",
+                )
+            ]
+            for acc in accounts
+        ]
+        rows.append([InlineKeyboardButton(text="➕ خرید سرویس جدید", callback_data="shop_new_service")])
+        await message.answer(
+            "📣 <b>انتخاب نوع سفارش</b>\n\n"
+            "شما در حال حاضر سرویس فعال دارید. می‌خواهید سرویس فعلی خود را تمدید کنید یا سرویس جدیدی بخرید؟",
+            parse_mode="HTML",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+        )
+        return
+    await _send_plans_menu(message, mode="new", target_username="")
+
+
+@router.callback_query(F.data == "shop_new_service")
+async def cb_shop_new_service(cb: CallbackQuery) -> None:
+    await _send_plans_menu(cb.message, mode="new", target_username="")
+    await cb.answer()
 
 
 @router.message(F.text == BTN_RENEW)
@@ -124,6 +165,10 @@ async def cb_buy_fixed_plan(cb: CallbackQuery) -> None:
     mode = parts[1]
     plan_id = int(parts[2])
     target_username = parts[3] if len(parts) > 3 else ""
+
+    if mode == "renew_now" and not target_username:
+        await cb.answer("سرویس هدف برای تمدید مشخص نشده است. لطفاً از منوی تمدید اقدام کنید.", show_alert=True)
+        return
 
     customer = await get_customer_by_tg(cb.from_user.id)
     if not customer or not customer.is_approved:
@@ -320,6 +365,10 @@ async def cb_confirm_custom(cb: CallbackQuery, state: FSMContext) -> None:
     mode = data.get("mode", "new")
     target_username = data.get("target_username", "")
     await state.clear()
+
+    if mode == "renew_now" and not target_username:
+        await cb.answer("سرویس هدف برای تمدید مشخص نشده است. لطفاً از منوی تمدید اقدام کنید.", show_alert=True)
+        return
 
     customer = await get_customer_by_tg(cb.from_user.id)
     if not customer or not customer.is_approved:

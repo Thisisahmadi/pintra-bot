@@ -456,12 +456,10 @@ async def portal_dashboard(request: Request):
 
 
 @router.get("/shop", response_class=HTMLResponse)
-async def portal_shop(request: Request, mode: str = "new", target: str = ""):
+async def portal_shop(request: Request, mode: str = "", target: str = ""):
     cust = await _get_portal_customer(request)
     if not cust:
         return RedirectResponse(url="/portal/login", status_code=303)
-    if mode not in ("new", "renew_now"):
-        mode = "new"
 
     factory = get_session_factory()
     async with factory() as session:
@@ -472,6 +470,22 @@ async def portal_shop(request: Request, mode: str = "new", target: str = ""):
             )
         ).scalars().all()
         custom_cfg = await session.get(CustomPlanConfig, 1)
+        accounts = (
+            await session.execute(
+                select(VpnAccount).where(VpnAccount.customer_id == cust.id).order_by(desc(VpnAccount.id))
+            )
+        ).scalars().all()
+
+    target = target.strip()
+    if mode not in ("new", "renew_now"):
+        if accounts:
+            mode = "renew_now"
+            if not target:
+                target = accounts[0].pasarguard_username
+        else:
+            mode = "new"
+    elif mode == "renew_now" and not target and accounts:
+        target = accounts[0].pasarguard_username
 
     resp = templates.TemplateResponse(
         request,
@@ -482,8 +496,9 @@ async def portal_shop(request: Request, mode: str = "new", target: str = ""):
             "customer": cust,
             "plans": plans,
             "custom_cfg": custom_cfg,
+            "accounts": accounts,
             "mode": mode,
-            "target": target.strip(),
+            "target": target,
             "flash": request.query_params.get("msg", ""),
             "flash_err": request.query_params.get("err", ""),
         },
@@ -503,7 +518,9 @@ async def portal_buy_fixed_plan(
     if not cust:
         return RedirectResponse(url="/portal/login", status_code=303)
     if mode not in ("new", "renew_now"):
-        mode = "new"
+        return RedirectResponse(url="/portal/shop?err=نوع+سفارش+نامعتبر+است", status_code=303)
+    if mode == "renew_now" and not target.strip():
+        return RedirectResponse(url="/portal/shop?err=لطفاً+سرویس+مورد+نظر+برای+تمدید+را+انتخاب+کنید", status_code=303)
 
     factory = get_session_factory()
     async with factory() as session:
@@ -552,7 +569,9 @@ async def portal_buy_custom_plan(
     if not cust:
         return RedirectResponse(url="/portal/login", status_code=303)
     if mode not in ("new", "renew_now"):
-        mode = "new"
+        return RedirectResponse(url="/portal/shop?err=نوع+سفارش+نامعتبر+است", status_code=303)
+    if mode == "renew_now" and not target.strip():
+        return RedirectResponse(url="/portal/shop?err=لطفاً+سرویس+مورد+نظر+برای+تمدید+را+انتخاب+کنید", status_code=303)
 
     factory = get_session_factory()
     async with factory() as session:

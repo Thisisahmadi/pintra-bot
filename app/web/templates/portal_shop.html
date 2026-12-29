@@ -6,9 +6,27 @@
 
 <div class="card">
   <h1>🛒 {{ order_type_label(mode) }}</h1>
-  <div style="font-size:13.5px;color:#7dd3fc;margin-bottom:6px;">♾️ تمامی سرویس‌ها <b>بدون محدودیت تعداد کاربر و دستگاه</b> هستند.</div>
-  {% if target %}
-    <div style="font-size:14px;">👤 سرویس: <b class="ltr" style="color:var(--accent);">{{ target }}</b></div>
+  <div style="font-size:13.5px;color:#7dd3fc;margin-bottom:10px;">♾️ تمامی سرویس‌ها <b>بدون محدودیت تعداد کاربر و دستگاه</b> هستند.</div>
+
+  {% if accounts %}
+  <div class="row" style="margin-bottom:10px;">
+    {% for acc in accounts %}
+      <a class="btn btn-sm {% if mode == 'renew_now' and target == acc.pasarguard_username %}btn-ok{% else %}btn-ghost{% endif %}"
+         href="/portal/shop?mode=renew_now&target={{ acc.pasarguard_username }}">
+        ♻️ تمدید {{ acc.pasarguard_username }}
+      </a>
+    {% endfor %}
+    <a class="btn btn-sm {% if mode == 'new' %}{% else %}btn-ghost{% endif %}"
+       href="/portal/shop?mode=new">
+      ➕ خرید سرویس جدید
+    </a>
+  </div>
+  {% endif %}
+
+  {% if mode == 'renew_now' and target %}
+    <div style="font-size:13.5px;color:#6ee7b7;">✅ در حال تمدید سرویس فعلی: <b class="ltr">{{ target }}</b> (حجم باقی‌مانده روی پلن جدید منتقل می‌شود)</div>
+  {% elif mode == 'new' %}
+    <div style="font-size:13px;color:var(--muted);">🆕 یک سرویس کاملاً جدید با لینک اشتراک جدید ساخته خواهد شد.</div>
   {% endif %}
   {% if customer.wallet_balance > 0 %}
     <div style="font-size:13px;color:#86efac;margin-top:6px;">🎁 اعتبار کیف پول شما ({{ format_tomans(customer.wallet_balance) }}) به صورت خودکار از مبلغ فاکتور کسر می‌شود.</div>
