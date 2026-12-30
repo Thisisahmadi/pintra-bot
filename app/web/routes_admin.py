@@ -12,8 +12,20 @@ from sqlalchemy import desc, func, or_, select
 
 from app.config import get_settings
 from app.db.database import get_all_settings, get_session_factory, set_setting
-from app.db.models import CustomPlanConfig, Customer, Invoice, NotificationLog, Order, Plan, VpnAccount
+from app.db.models import (
+    BulkBatch,
+    BulkRecipient,
+    CustomPlanConfig,
+    Customer,
+    Invoice,
+    NotificationLog,
+    Order,
+    Plan,
+    SenderBot,
+    VpnAccount,
+)
 from app.services.backup import create_backup_file, restore_from_bytes, send_backup_to_telegram
+from app.services.bulk import execute_bulk_create_and_send, resolve_sender_bot, send_qr_items_with_bot
 from app.services.monitor import check_all_accounts_for_next_plan
 from app.services.orders import fulfill_paid_order, verify_and_fulfill_pending_invoice
 from app.services.pasarguard import PasarGuardClient
@@ -930,5 +942,291 @@ def build_admin_router(prefix: str = "/admin") -> APIRouter:
         if failed:
             summary += f" ({failed} ناموفق)"
         return _reply(request, "/messages", msg=summary, refresh=False)
+
+    # --- Bulk User Creation & QR Sender ---
+    @router.get("/api/bulk/recipients/search")
+    async def api_bulk_recipients_search(request: Request, q: str = ""):
+        if require_admin_redirect(request):
+            return JSONResponse({"items": []}, status_code=401)
+        term = q.strip()
+        factory = get_session_factory()
+        items = []
+        seen_tg: set[int] = set()
+        async with factory() as session:
+            # 1. Saved BulkRecipients first
+            r_stmt = select(BulkRecipient).order_by(desc(BulkRecipient.id))
+            if term:
+                like = f"%{term}%"
+                conds = [
+                    BulkRecipient.name.ilike(like),
+                    BulkRecipient.telegram_username.ilike(like),
+                    BulkRecipient.note.ilike(like),
+                ]
+                if term.isdigit():
+                    conds.append(BulkRecipient.telegram_id == int(term))
+                r_stmt = r_stmt.where(or_(*conds))
+            for r in (await session.execute(r_stmt.limit(10))).scalars().all():
+                seen_tg.add(r.telegram_id)
+                items.append({
+                    "chat_id": r.telegram_id,
+                    "name": r.name,
+                    "sub": f"@{r.telegram_username}" if r.telegram_username else (r.note or "گیرنده ذخیره‌شده"),
+                    "kind": "saved",
+                })
+
+            # 2. Also search registered Telegram customers
+            c_stmt = select(Customer).where(Customer.telegram_id.is_not(None)).order_by(desc(Customer.id))
+            if term:
+                like = f"%{term}%"
+                conds = [
+                    Customer.full_name.ilike(like),
+                    Customer.mobile.ilike(like),
+                    Customer.telegram_username.ilike(like),
+                ]
+                if term.isdigit():
+                    conds.append(Customer.telegram_id == int(term))
+                c_stmt = c_stmt.where(or_(*conds))
+            for c in (await session.execute(c_stmt.limit(10))).scalars().all():
+                if c.telegram_id and c.telegram_id not in seen_tg:
+                    seen_tg.add(c.telegram_id)
+                    items.append({
+                        "chat_id": c.telegram_id,
+                        "name": c.full_name or f"User {c.telegram_id}",
+                        "sub": c.mobile or (f"@{c.telegram_username}" if c.telegram_username else "مشتری ربات"),
+                        "kind": "customer",
+                    })
+        return JSONResponse({"items": items[:15]})
+
+    @router.get("/bulk", response_class=HTMLResponse)
+    async def bulk_page(request: Request):
+        redir = require_admin_redirect(request)
+        if redir:
+            return redir
+        pg = getattr(request.app.state, "pg_client", None) or PasarGuardClient()
+        pg_templates = await pg.get_user_templates()
+        pg_groups = await pg.get_groups()
+
+        # Normalize template metadata for JS auto-fill
+        norm_templates = []
+        for t in pg_templates:
+            gb = int((t.get("data_limit") or 0) // (1024 ** 3))
+            days = max(1, int((t.get("expire_duration") or 2592000) // 86400))
+            gids = ",".join(str(g) for g in (t.get("group_ids") or []))
+            norm_templates.append({
+                "id": t.get("id"),
+                "name": t.get("name") or f"Template #{t.get('id')}",
+                "prefix": t.get("username_prefix") or "",
+                "gb": gb,
+                "days": days,
+                "group_ids": gids,
+            })
+
+        factory = get_session_factory()
+        async with factory() as session:
+            sender_bots = (await session.execute(select(SenderBot).order_by(desc(SenderBot.id)))).scalars().all()
+            recipients = (await session.execute(select(BulkRecipient).order_by(desc(BulkRecipient.id)))).scalars().all()
+            batches = (await session.execute(select(BulkBatch).order_by(desc(BulkBatch.id)).limit(30))).scalars().all()
+
+        return templates.TemplateResponse(
+            request,
+            "bulk.html",
+            _ctx(
+                request,
+                "bulk",
+                pg_templates=norm_templates,
+                pg_groups=pg_groups,
+                sender_bots=sender_bots,
+                recipients=recipients,
+                batches=batches,
+            ),
+        )
+
+    @router.post("/bulk/create")
+    async def bulk_create_submit(request: Request):
+        redir = require_admin_redirect(request)
+        if redir:
+            return redir
+        form = await request.form()
+        template_name = str(form.get("template_name") or "").strip()
+        prefix = str(form.get("prefix") or "").strip()
+        base_username = str(form.get("base_username") or "").strip()
+        start_number = int(form.get("start_number") or 1)
+        count = max(1, min(int(form.get("count") or 1), 200))
+        data_limit_gb = max(0, int(form.get("data_limit_gb") or 0))
+        duration_days = max(1, int(form.get("duration_days") or 30))
+        status_mode = str(form.get("status_mode") or "on_hold").strip()
+        if status_mode not in ("on_hold", "active"):
+            status_mode = "on_hold"
+        note = str(form.get("note") or "").strip()
+
+        checked_groups = [int(g) for g in form.getlist("group_ids") if str(g).strip().isdigit()]
+        manual_groups = PasarGuardClient.parse_group_ids(str(form.get("group_ids_text") or ""))
+        group_ids = checked_groups or manual_groups
+
+        raw_chat = str(form.get("recipient_chat_id") or "").strip()
+        recipient_chat_id = int(raw_chat) if raw_chat.lstrip("-").isdigit() else None
+        recipient_name = str(form.get("recipient_name") or "").strip()
+        raw_sb = str(form.get("sender_bot_id") or "").strip()
+        sender_bot_id = int(raw_sb) if raw_sb.isdigit() else None
+
+        if not prefix and not base_username:
+            return _reply(request, "/bulk", err="حداقل پیشوند یا نام پایه (Base Username) را وارد کنید")
+
+        pg = getattr(request.app.state, "pg_client", None) or PasarGuardClient()
+        main_bot = getattr(request.app.state, "bot", None)
+        factory = get_session_factory()
+        async with factory() as session:
+            res = await execute_bulk_create_and_send(
+                session,
+                pg,
+                template_name=template_name,
+                prefix=prefix,
+                base_username=base_username,
+                start_number=start_number,
+                count=count,
+                data_limit_gb=data_limit_gb,
+                duration_days=duration_days,
+                group_ids=group_ids,
+                status_mode=status_mode,
+                note=note,
+                recipient_chat_id=recipient_chat_id,
+                recipient_name=recipient_name or (str(recipient_chat_id) if recipient_chat_id else ""),
+                sender_bot_id=sender_bot_id,
+                main_bot=main_bot,
+            )
+
+        if not res.created_items:
+            err_msg = res.errors[0] if res.errors else "هیچ کاربری ساخته نشد"
+            return _reply(request, "/bulk", err=f"خطا در ساخت بالک: {err_msg}")
+
+        msg = f"{len(res.created_items)} کاربر ساخته شد"
+        if recipient_chat_id:
+            msg += f" | {res.sent_count} کد QR ارسال شد"
+        if res.errors or res.send_errors:
+            msg += f" (خطا: {len(res.errors) + len(res.send_errors)})"
+        return _reply(request, "/bulk", msg=msg, refresh=True)
+
+    @router.post("/bulk/sender-bots/add")
+    async def bulk_add_sender_bot(
+        request: Request,
+        name: str = Form(...),
+        token: str = Form(...),
+    ):
+        redir = require_admin_redirect(request)
+        if redir:
+            return redir
+        if ":" not in token.strip():
+            return _reply(request, "/bulk", err="فرمت توکن ربات تلگرام معتبر نیست")
+        factory = get_session_factory()
+        async with factory() as session:
+            session.add(SenderBot(name=name.strip(), token=token.strip()))
+            await session.commit()
+        return _reply(request, "/bulk", msg="ربات فرستنده اضافه شد", refresh=True)
+
+    @router.post("/bulk/sender-bots/{sb_id}/delete")
+    async def bulk_delete_sender_bot(request: Request, sb_id: int):
+        redir = require_admin_redirect(request)
+        if redir:
+            return redir
+        factory = get_session_factory()
+        async with factory() as session:
+            sb = await session.get(SenderBot, sb_id)
+            if sb:
+                await session.delete(sb)
+                await session.commit()
+        return _reply(request, "/bulk", msg="ربات فرستنده حذف شد", refresh=True)
+
+    @router.post("/bulk/recipients/add")
+    async def bulk_add_recipient(
+        request: Request,
+        name: str = Form(...),
+        telegram_id: str = Form(...),
+        telegram_username: str = Form(""),
+        note: str = Form(""),
+    ):
+        redir = require_admin_redirect(request)
+        if redir:
+            return redir
+        raw = telegram_id.strip()
+        if not raw.lstrip("-").isdigit():
+            return _reply(request, "/bulk", err="آیدی عددی تلگرام معتبر نیست")
+        tg_int = int(raw)
+        factory = get_session_factory()
+        async with factory() as session:
+            existing = (
+                await session.execute(select(BulkRecipient).where(BulkRecipient.telegram_id == tg_int))
+            ).scalar_one_or_none()
+            if existing:
+                existing.name = name.strip()
+                existing.telegram_username = telegram_username.strip().lstrip("@")
+                existing.note = note.strip()
+            else:
+                session.add(
+                    BulkRecipient(
+                        name=name.strip(),
+                        telegram_id=tg_int,
+                        telegram_username=telegram_username.strip().lstrip("@"),
+                        note=note.strip(),
+                    )
+                )
+            await session.commit()
+        return _reply(request, "/bulk", msg="گیرنده ذخیره شد", refresh=True)
+
+    @router.post("/bulk/recipients/{rec_id}/delete")
+    async def bulk_delete_recipient(request: Request, rec_id: int):
+        redir = require_admin_redirect(request)
+        if redir:
+            return redir
+        factory = get_session_factory()
+        async with factory() as session:
+            r = await session.get(BulkRecipient, rec_id)
+            if r:
+                await session.delete(r)
+                await session.commit()
+        return _reply(request, "/bulk", msg="گیرنده حذف شد", refresh=True)
+
+    @router.post("/bulk/batches/{batch_id}/resend")
+    async def bulk_resend_batch(
+        request: Request,
+        batch_id: int,
+        recipient_chat_id: str = Form(""),
+        sender_bot_id: str = Form(""),
+    ):
+        redir = require_admin_redirect(request)
+        if redir:
+            return redir
+        import json as _json
+        factory = get_session_factory()
+        async with factory() as session:
+            batch = await session.get(BulkBatch, batch_id)
+            if not batch:
+                return _reply(request, "/bulk", err="دسته مورد نظر یافت نشد")
+            chat_id = (
+                int(recipient_chat_id.strip())
+                if recipient_chat_id.strip().lstrip("-").isdigit()
+                else batch.recipient_chat_id
+            )
+            if not chat_id:
+                return _reply(request, "/bulk", err="گیرنده برای ارسال مجدد مشخص نیست")
+            sb_id = int(sender_bot_id.strip()) if sender_bot_id.strip().isdigit() else None
+            sender_name, sender_token, existing_bot = await resolve_sender_bot(
+                session, sb_id, main_bot=getattr(request.app.state, "bot", None)
+            )
+            items = _json.loads(batch.links_json or "[]")
+            plan_label = f"{batch.data_limit_gb}GB" if batch.data_limit_gb > 0 else (batch.template_name or "Plan")
+            sent, errs = await send_qr_items_with_bot(
+                bot_token=sender_token,
+                chat_id=chat_id,
+                items=items,
+                plan_label=plan_label,
+                existing_bot=existing_bot,
+            )
+            batch.sent_count = sent
+            batch.recipient_chat_id = chat_id
+            batch.sender_bot_name = sender_name
+            await session.commit()
+        if sent == 0:
+            return _reply(request, "/bulk", err=errs[0] if errs else "ارسال ناموفق بود")
+        return _reply(request, "/bulk", msg=f"{sent} کد QR مجدداً ارسال شد", refresh=True)
 
     return router

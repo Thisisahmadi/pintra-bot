@@ -37,11 +37,12 @@ from app.bot.keyboards import (
     service_actions_keyboard,
     wallet_inline_keyboard,
 )
-from app.bot.states import AdminAddUserStates, LinkAccountStates, WalletTopupStates
+from app.bot.states import AdminAddUserStates, AdminBulkStates, LinkAccountStates, WalletTopupStates
 from app.config import get_settings
 from app.db.database import get_session_factory, get_setting
-from app.db.models import Customer, Invoice, Order, VpnAccount
+from app.db.models import BulkBatch, BulkRecipient, Customer, Invoice, Order, SenderBot, VpnAccount
 from app.services.backup import send_backup_to_telegram
+from app.services.bulk import execute_bulk_create_and_send, generate_bulk_usernames
 from app.services.orders import (
     create_order_and_payment,
     format_invoice_text,
@@ -787,6 +788,7 @@ async def cmd_admin_panel(message: Message) -> None:
         return
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
+            [InlineKeyboardButton(text="🏭 ساخت و ارسال بالک (Bulk QR)", callback_data="adm_bulk_start")],
             [InlineKeyboardButton(text="➕ افزودن کاربر با آیدی عددی (بدون نیاز به معرف)", callback_data="adm_add_user")],
             [
                 InlineKeyboardButton(text="📊 آمار سریع", callback_data="adm_stats"),
@@ -909,3 +911,232 @@ async def step_adm_vpn_username(message: Message, state: FSMContext) -> None:
         return
     reply = await _preapprove_user_by_tg_id(int(tg_id), message.from_user.id, vpn_username=(message.text or "").strip())
     await message.answer(reply, parse_mode="HTML", reply_markup=main_menu_keyboard())
+
+
+# ==============================================================================
+# Admin Telegram Inline Bulk Create & QR Sender Wizard
+# ==============================================================================
+@router.callback_query(F.data == "adm_bulk_start")
+async def cb_adm_bulk_start(cb: CallbackQuery, state: FSMContext) -> None:
+    if cb.from_user.id not in get_settings().admin_ids:
+        await cb.answer("دسترسی غیرمجاز", show_alert=True)
+        return
+    await state.clear()
+    pg = PasarGuardClient()
+    tpls = await pg.get_user_templates()
+    factory = get_session_factory()
+    async with factory() as session:
+        last_batches = (
+            await session.execute(select(BulkBatch).order_by(desc(BulkBatch.id)).limit(3))
+        ).scalars().all()
+
+    hist_lines = []
+    for b in last_batches:
+        hist_lines.append(f"• <code>{b.prefix}{b.base_username}{b.start_number}..{b.start_number + b.count - 1}</code> ({b.created_count} اکانت)")
+    hist_txt = ("\n📜 <b>آخرین دسته‌های ساخته‌شده:</b>\n" + "\n".join(hist_lines) + "\n") if hist_lines else ""
+
+    rows = []
+    tpl_cache = {}
+    for t in tpls:
+        tid = str(t.get("id"))
+        gb = int((t.get("data_limit") or 0) // (1024 ** 3))
+        days = max(1, int((t.get("expire_duration") or 2592000) // 86400))
+        pfx = t.get("username_prefix") or ""
+        gids = [int(g) for g in (t.get("group_ids") or []) if str(g).isdigit()]
+        tpl_cache[tid] = {
+            "name": t.get("name") or f"Template #{tid}",
+            "prefix": pfx,
+            "gb": gb,
+            "days": days,
+            "group_ids": gids,
+        }
+        rows.append([
+            InlineKeyboardButton(
+                text=f"📦 {tpl_cache[tid]['name']} ({pfx or '—'} | {gb}GB/{days}d)",
+                callback_data=f"adm_bulk_tpl:{tid}",
+            )
+        ])
+
+    if not rows:
+        await cb.message.answer("⚠️ تمپلیتی از پاسارگارد دریافت نشد. از پنل وب بخش «🏭 ساخت بالک» استفاده کنید.")
+        await cb.answer()
+        return
+
+    await state.update_data(tpl_cache=tpl_cache)
+    await cb.message.answer(
+        f"🏭 <b>ساخت و ارسال بالک کاربران (On Hold)</b>\n{hist_txt}\n1️⃣ تمپلیت مورد نظر را انتخاب کنید:",
+        parse_mode="HTML",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+    )
+    await cb.answer()
+
+
+@router.callback_query(F.data.startswith("adm_bulk_tpl:"))
+async def cb_adm_bulk_tpl(cb: CallbackQuery, state: FSMContext) -> None:
+    if cb.from_user.id not in get_settings().admin_ids:
+        return
+    tid = cb.data.split(":", 1)[1]
+    data = await state.get_data()
+    tpl = (data.get("tpl_cache") or {}).get(tid)
+    if not tpl:
+        await cb.answer("منقضی شده؛ دوباره /admin بزنید.", show_alert=True)
+        return
+    await state.update_data(selected_tpl=tpl)
+    await state.set_state(AdminBulkStates.waiting_base)
+    await cb.message.answer(
+        f"✅ تمپلیت: <b>{tpl['name']}</b> | پیشوند: <code>{tpl['prefix']}</code>\n\n"
+        f"2️⃣ نام پایه (Base Username) را وارد کنید (مثلاً <code>M-N31-</code>):",
+        parse_mode="HTML",
+        reply_markup=cancel_keyboard(),
+    )
+    await cb.answer()
+
+
+@router.message(AdminBulkStates.waiting_base)
+async def step_adm_bulk_base(message: Message, state: FSMContext) -> None:
+    if not message.from_user or message.from_user.id not in get_settings().admin_ids:
+        await state.clear()
+        return
+    base = (message.text or "").strip()
+    if not base:
+        await message.answer("⚠️ نام پایه معتبر وارد کنید:")
+        return
+    await state.update_data(base_username=base)
+    await state.set_state(AdminBulkStates.waiting_count_start)
+    await message.answer(
+        f"✅ نام پایه: <code>{base}</code>\n\n"
+        f"3️⃣ تعداد و شماره شروع را بفرستید:\n"
+        f"• فقط تعداد (شروع از 1): مثلاً <code>10</code>\n"
+        f"• یا تعداد و شماره شروع: مثلاً <code>10 5</code>",
+        parse_mode="HTML",
+    )
+
+
+@router.message(AdminBulkStates.waiting_count_start)
+async def step_adm_bulk_count(message: Message, state: FSMContext) -> None:
+    if not message.from_user or message.from_user.id not in get_settings().admin_ids:
+        await state.clear()
+        return
+    parts = normalize_digits((message.text or "").strip()).split()
+    if not parts or not parts[0].isdigit():
+        await message.answer("⚠️ لطفاً عدد معتبر وارد کنید (مثلاً 10 یا 10 1):")
+        return
+    count = max(1, min(int(parts[0]), 200))
+    start_num = int(parts[1]) if len(parts) >= 2 and parts[1].isdigit() else 1
+
+    data = await state.get_data()
+    tpl = data["selected_tpl"]
+    base = data["base_username"]
+    preview = generate_bulk_usernames(tpl["prefix"], base, start_num, min(count, 3))
+    preview_str = " , ".join(f"<code>{u}</code>" for u in preview)
+    if count > 3:
+        preview_str += f" ... (+{count - 3})"
+
+    await state.update_data(count=count, start_number=start_num)
+    await state.set_state(AdminBulkStates.waiting_recipient)
+
+    factory = get_session_factory()
+    async with factory() as session:
+        recs = (await session.execute(select(BulkRecipient).order_by(desc(BulkRecipient.id)).limit(10))).scalars().all()
+
+    rows = [
+        [InlineKeyboardButton(text=f"👤 {r.name} ({r.telegram_id})", callback_data=f"adm_bulk_rec:{r.telegram_id}:{r.name[:24]}")]
+        for r in recs
+    ]
+    rows.append([InlineKeyboardButton(text="👤 ارسال به خودم", callback_data=f"adm_bulk_rec:{message.from_user.id}:خودم")])
+    rows.append([InlineKeyboardButton(text="⏭ فقط ساخت (بدون ارسال QR)", callback_data="adm_bulk_rec:0:none")])
+
+    await message.answer(
+        f"✨ <b>پیش‌نمایش ({count} کاربر):</b>\n{preview_str}\n\n"
+        f"4️⃣ گیرنده QRها را از دکمه‌ها انتخاب کنید یا <b>آیدی عددی تلگرام</b> گیرنده را تایپ کنید:",
+        parse_mode="HTML",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+    )
+
+
+async def _ask_sender_bot_or_run(target_msg: Message, state: FSMContext, chat_id: int, rec_name: str, main_bot) -> None:
+    await state.update_data(recipient_chat_id=chat_id if chat_id != 0 else None, recipient_name=rec_name)
+    factory = get_session_factory()
+    async with factory() as session:
+        sbs = (await session.execute(select(SenderBot).order_by(desc(SenderBot.id)))).scalars().all()
+
+    if not chat_id or not sbs:
+        await _run_telegram_bulk_now(target_msg, state, sender_bot_id=None, main_bot=main_bot)
+        return
+
+    rows = [[InlineKeyboardButton(text=f"🤖 {sb.name}", callback_data=f"adm_bulk_go:{sb.id}")] for sb in sbs]
+    rows.append([InlineKeyboardButton(text="🤖 ربات اصلی (Pintra)", callback_data="adm_bulk_go:0")])
+    await target_msg.answer(
+        "5️⃣ با کدام ربات فرستنده ارسال شود؟",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+    )
+
+
+async def _run_telegram_bulk_now(target_msg: Message, state: FSMContext, sender_bot_id: Optional[int], main_bot) -> None:
+    data = await state.get_data()
+    await state.clear()
+    tpl = data.get("selected_tpl")
+    if not tpl:
+        await target_msg.answer("⚠️ اطلاعات منقضی شده است.", reply_markup=main_menu_keyboard())
+        return
+
+    await target_msg.answer("⏳ در حال ساخت کاربران در پاسارگارد و ارسال QRها...", reply_markup=main_menu_keyboard())
+    pg = PasarGuardClient()
+    factory = get_session_factory()
+    async with factory() as session:
+        res = await execute_bulk_create_and_send(
+            session,
+            pg,
+            template_name=tpl["name"],
+            prefix=tpl["prefix"],
+            base_username=data["base_username"],
+            start_number=int(data["start_number"]),
+            count=int(data["count"]),
+            data_limit_gb=int(tpl["gb"]),
+            duration_days=int(tpl["days"]),
+            group_ids=tpl.get("group_ids") or [],
+            status_mode="on_hold",
+            recipient_chat_id=data.get("recipient_chat_id"),
+            recipient_name=data.get("recipient_name") or "",
+            sender_bot_id=sender_bot_id,
+            main_bot=main_bot,
+        )
+    await target_msg.answer(
+        f"✅ <b>عملیات بالک انجام شد (#{res.batch_id})</b>\n"
+        f"🆕 ساخته‌شده: <b>{len(res.created_items)}</b>\n"
+        f"✈️ ارسال‌شده: <b>{res.sent_count}</b>\n"
+        f"⚠️ خطاها: <b>{len(res.errors) + len(res.send_errors)}</b>",
+        parse_mode="HTML",
+    )
+
+
+@router.callback_query(F.data.startswith("adm_bulk_rec:"))
+async def cb_adm_bulk_rec(cb: CallbackQuery, state: FSMContext) -> None:
+    if cb.from_user.id not in get_settings().admin_ids:
+        return
+    parts = cb.data.split(":", 2)
+    chat_id = int(parts[1])
+    rec_name = parts[2] if len(parts) > 2 else ""
+    await _ask_sender_bot_or_run(cb.message, state, chat_id, rec_name, cb.bot)
+    await cb.answer()
+
+
+@router.message(AdminBulkStates.waiting_recipient)
+async def step_adm_bulk_rec_text(message: Message, state: FSMContext) -> None:
+    if not message.from_user or message.from_user.id not in get_settings().admin_ids:
+        await state.clear()
+        return
+    raw = normalize_digits((message.text or "").strip())
+    if not raw.lstrip("-").isdigit():
+        await message.answer("⚠️ لطفاً آیدی عددی معتبر وارد کنید یا از دکمه‌ها انتخاب کنید:")
+        return
+    await _ask_sender_bot_or_run(message, state, int(raw), raw, message.bot)
+
+
+@router.callback_query(F.data.startswith("adm_bulk_go:"))
+async def cb_adm_bulk_go(cb: CallbackQuery, state: FSMContext) -> None:
+    if cb.from_user.id not in get_settings().admin_ids:
+        return
+    sb_raw = int(cb.data.split(":", 1)[1])
+    await cb.answer("شروع شد ⏳")
+    await _run_telegram_bulk_now(cb.message, state, sender_bot_id=(sb_raw or None), main_bot=cb.bot)

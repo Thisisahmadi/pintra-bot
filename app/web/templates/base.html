@@ -313,6 +313,7 @@
       <a class="nav-link {% if active == 'customers' %}active{% endif %}" href="{{ admin_path }}/customers">👥 مشتریان و سرویس‌ها</a>
       <a class="nav-link {% if active == 'tree' %}active{% endif %}" href="{{ admin_path }}/tree">🌳 درخت معرف‌ها</a>
       <a class="nav-link {% if active == 'orders' %}active{% endif %}" href="{{ admin_path }}/orders">🧾 سفارش‌ها و فاکتورها</a>
+      <a class="nav-link {% if active == 'bulk' %}active{% endif %}" href="{{ admin_path }}/bulk">🏭 ساخت و ارسال بالک</a>
       <a class="nav-link {% if active == 'messages' %}active{% endif %}" href="{{ admin_path }}/messages">📢 ارسال پیام</a>
       <a class="nav-link {% if active == 'backup' %}active{% endif %}" href="{{ admin_path }}/backup">💾 بکاپ و ریستور</a>
       <a class="nav-link {% if active == 'settings' %}active{% endif %}" href="{{ admin_path }}/settings">⚙️ تنظیمات</a>
@@ -515,6 +516,100 @@
       if (listEl && !e.target.closest('[data-user-search-url]')) {
         listEl.style.display = 'none';
       }
+      const bulkList = document.getElementById('bulk-rec-list');
+      if (bulkList && !e.target.closest('[data-bulk-rec-url]')) {
+        bulkList.style.display = 'none';
+      }
+    });
+
+    // Bulk User Preview + Template Auto-fill + AJAX Recipient Search
+    function updateBulkPreview() {
+      const box = document.getElementById('bulk-preview-chips');
+      if (!box) return;
+      const pfx = (document.getElementById('bulk-prefix')?.value || '').trim();
+      const base = (document.getElementById('bulk-base')?.value || '').trim();
+      const start = parseInt(document.getElementById('bulk-start')?.value || '1', 10) || 1;
+      const count = Math.max(1, Math.min(parseInt(document.getElementById('bulk-count')?.value || '1', 10) || 1, 200));
+      const show = Math.min(count, 4);
+      let html = '';
+      for (let i = 0; i < show; i++) {
+        html += '<span class="pchip">' + (pfx + base + (start + i)) + '</span>';
+      }
+      if (count > show) {
+        html += '<span class="badge b-info">+' + (count - show) + ' more (تا ' + (pfx + base + (start + count - 1)) + ')</span>';
+      }
+      box.innerHTML = html;
+    }
+
+    document.addEventListener('change', (e) => {
+      if (e.target && e.target.id === 'bulk-tpl-select') {
+        const opt = e.target.options[e.target.selectedIndex];
+        if (!opt) return;
+        const pfx = opt.dataset.prefix || '';
+        const gb = opt.dataset.gb || '';
+        const days = opt.dataset.days || '';
+        const groups = (opt.dataset.groups || '').split(',').filter(Boolean);
+        if (document.getElementById('bulk-prefix')) document.getElementById('bulk-prefix').value = pfx;
+        if (gb && document.getElementById('bulk-gb')) document.getElementById('bulk-gb').value = gb;
+        if (days && document.getElementById('bulk-days')) document.getElementById('bulk-days').value = days;
+        if (document.getElementById('bulk-groups-text')) document.getElementById('bulk-groups-text').value = groups.join(',');
+        document.querySelectorAll('.bulk-grp-cb').forEach(cb => {
+          cb.checked = groups.includes(cb.value);
+        });
+        updateBulkPreview();
+      }
+    });
+
+    let bulkRecTimer = null;
+    async function runBulkRecSearch(inputEl) {
+      const wrap = inputEl.closest('[data-bulk-rec-url]');
+      if (!wrap) return;
+      const listEl = document.getElementById('bulk-rec-list');
+      const url = wrap.dataset.bulkRecUrl + '?q=' + encodeURIComponent(inputEl.value.trim());
+      try {
+        const res = await fetch(url, { credentials: 'same-origin' });
+        const data = await res.json();
+        const items = data.items || [];
+        if (!items.length) {
+          listEl.innerHTML = '<div class="ac-item" style="color:#94a3b8;cursor:default;">موردی یافت نشد — می‌توانید آیدی عددی را مستقیم وارد کنید</div>';
+        } else {
+          listEl.innerHTML = items.map(u =>
+            '<div class="ac-item" data-bulk-pick-id="' + u.chat_id + '" data-bulk-pick-name="' + u.name.replace(/"/g, '&quot;') + '">'
+            + '<div><b>' + u.name + '</b> <small style="color:#94a3b8;">' + u.sub + '</small><br><small class="ltr" style="color:#7dd3fc;">ID: ' + u.chat_id + '</small></div>'
+            + '<span class="badge b-ok">انتخاب</span>'
+            + '</div>'
+          ).join('');
+        }
+        listEl.style.display = 'block';
+      } catch (e) {}
+    }
+
+    document.addEventListener('input', (e) => {
+      if (!e.target) return;
+      if (['bulk-prefix', 'bulk-base', 'bulk-start', 'bulk-count'].includes(e.target.id)) {
+        updateBulkPreview();
+      }
+      if (e.target.id === 'bulk-rec-search') {
+        clearTimeout(bulkRecTimer);
+        bulkRecTimer = setTimeout(() => runBulkRecSearch(e.target), 180);
+      }
+    });
+    document.addEventListener('focusin', (e) => {
+      if (e.target && e.target.id === 'bulk-rec-search') {
+        runBulkRecSearch(e.target);
+      }
+    });
+    document.addEventListener('click', (e) => {
+      const pick = e.target.closest('[data-bulk-pick-id]');
+      if (!pick) return;
+      const chatInp = document.getElementById('bulk-rec-chat-id');
+      const nameInp = document.getElementById('bulk-rec-name');
+      const searchInp = document.getElementById('bulk-rec-search');
+      const listEl = document.getElementById('bulk-rec-list');
+      if (chatInp) chatInp.value = pick.dataset.bulkPickId;
+      if (nameInp) nameInp.value = pick.dataset.bulkPickName;
+      if (searchInp) searchInp.value = pick.dataset.bulkPickName + ' (' + pick.dataset.bulkPickId + ')';
+      if (listEl) listEl.style.display = 'none';
     });
   })();
   </script>

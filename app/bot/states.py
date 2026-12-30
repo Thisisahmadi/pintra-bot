@@ -26,3 +26,9 @@ class WalletTopupStates(StatesGroup):
 class AdminAddUserStates(StatesGroup):
     waiting_tg_id = State()
     waiting_vpn_username = State()
+
+
+class AdminBulkStates(StatesGroup):
+    waiting_base = State()
+    waiting_count_start = State()
+    waiting_recipient = State()

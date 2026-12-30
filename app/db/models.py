@@ -198,3 +198,50 @@ class AppSetting(Base):
     key: Mapped[str] = mapped_column(String(100), unique=True, index=True)
     value: Mapped[str] = mapped_column(Text, default="")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class SenderBot(Base):
+    """Additional Telegram bots configured by admin to deliver bulk QR codes."""
+    __tablename__ = "sender_bots"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(120))
+    token: Mapped[str] = mapped_column(String(255))
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class BulkRecipient(Base):
+    """Saved Telegram recipients (e.g. resellers, team members) for bulk delivery."""
+    __tablename__ = "bulk_recipients"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(150))
+    telegram_id: Mapped[int] = mapped_column(BigInteger, unique=True, index=True)
+    telegram_username: Mapped[str] = mapped_column(String(120), default="")
+    note: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class BulkBatch(Base):
+    """History of bulk user creation & QR delivery batches."""
+    __tablename__ = "bulk_batches"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    template_name: Mapped[str] = mapped_column(String(150), default="")
+    prefix: Mapped[str] = mapped_column(String(64), default="")
+    base_username: Mapped[str] = mapped_column(String(120), default="")
+    start_number: Mapped[int] = mapped_column(Integer, default=1)
+    count: Mapped[int] = mapped_column(Integer, default=1)
+    data_limit_gb: Mapped[int] = mapped_column(Integer, default=0)
+    duration_days: Mapped[int] = mapped_column(Integer, default=30)
+    status_mode: Mapped[str] = mapped_column(String(32), default="on_hold")
+    usernames_json: Mapped[str] = mapped_column(Text, default="[]")
+    links_json: Mapped[str] = mapped_column(Text, default="[]")
+    recipient_name: Mapped[str] = mapped_column(String(150), default="")
+    recipient_chat_id: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    sender_bot_name: Mapped[str] = mapped_column(String(120), default="")
+    created_count: Mapped[int] = mapped_column(Integer, default=0)
+    sent_count: Mapped[int] = mapped_column(Integer, default=0)
+    note: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

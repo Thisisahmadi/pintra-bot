@@ -599,6 +599,48 @@ def test_cli_env_update_preserves_other_keys(tmp_path: Path):
     assert parsed["ADMIN_PATH"] == "/panel-9999"
 
 
+async def test_bulk_create_usernames_and_qr_delivery(isolated_env: Path):
+    from app.services.bulk import execute_bulk_create_and_send, generate_bulk_usernames
+
+    names = generate_bulk_usernames("1-10-", "M-N31-", start_number=1, count=3)
+    assert names == ["1-10-M-N31-1", "1-10-M-N31-2", "1-10-M-N31-3"]
+
+    class FakeBulkBot(FakeBot):
+        def __init__(self) -> None:
+            super().__init__()
+            self.docs: List[tuple[int, str]] = []
+
+        async def send_document(self, chat_id: int, document: Any, caption: str = "", **kwargs: Any) -> None:
+            self.docs.append((chat_id, caption))
+
+    fake_pg = FakePasarGuardClient()
+    fake_bot = FakeBulkBot()
+    factory = get_session_factory()
+    async with factory() as session:
+        res = await execute_bulk_create_and_send(
+            session,
+            fake_pg,
+            template_name="1 Month - 10GB",
+            prefix="1-10-",
+            base_username="M-N31-",
+            start_number=1,
+            count=3,
+            data_limit_gb=10,
+            duration_days=30,
+            group_ids=[1],
+            status_mode="on_hold",
+            recipient_chat_id=6162287462,
+            recipient_name="Mammad",
+            main_bot=fake_bot,
+        )
+
+    assert len(res.created_items) == 3
+    assert res.sent_count == 3
+    assert len(fake_bot.docs) == 3
+    assert "1-10-M-N31-1" in fake_bot.docs[0][1]
+
+
+
 
 
 

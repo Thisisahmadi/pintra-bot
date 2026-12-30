@@ -187,24 +187,35 @@ class PasarGuardClient:
         group_ids: Optional[List[int]] = None,
         note: str = "",
         duration_hours: Optional[int] = None,
+        status: str = "active",
     ) -> Dict[str, Any]:
         data_limit_bytes = int(data_limit_gb) * (1024 ** 3) if data_limit_gb > 0 else 0
         now = datetime.now(timezone.utc)
-        if duration_hours is not None and duration_hours > 0:
-            expire_dt = now + timedelta(hours=duration_hours)
-        elif duration_days > 0:
-            expire_dt = now + timedelta(days=duration_days)
-        else:
-            expire_dt = None
 
         payload: Dict[str, Any] = {
             "username": username,
-            "status": "active",
+            "status": status,
             "data_limit": data_limit_bytes,
-            "expire": int(expire_dt.timestamp()) if expire_dt else 0,
             "data_limit_reset_strategy": "no_reset",
             "note": note,
         }
+
+        if status == "on_hold":
+            hold_seconds = (
+                int(duration_hours) * 3600
+                if (duration_hours is not None and duration_hours > 0)
+                else int(duration_days) * 86400
+            )
+            payload["on_hold_expire_duration"] = max(0, hold_seconds)
+        else:
+            if duration_hours is not None and duration_hours > 0:
+                expire_dt = now + timedelta(hours=duration_hours)
+            elif duration_days > 0:
+                expire_dt = now + timedelta(days=duration_days)
+            else:
+                expire_dt = None
+            payload["expire"] = int(expire_dt.timestamp()) if expire_dt else 0
+
         if group_ids:
             payload["group_ids"] = group_ids
 

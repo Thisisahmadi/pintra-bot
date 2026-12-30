@@ -1,0 +1,260 @@
+{% extends "base.html" %}
+{% block title %}ساخت و ارسال بالک — پینترا بات{% endblock %}
+{% block content %}
+<style>
+  .preview-box {
+    background: rgba(2, 6, 23, 0.7);
+    border: 1px solid rgba(56, 189, 248, 0.25);
+    border-radius: 12px;
+    padding: 12px 14px;
+    margin-bottom: 16px;
+  }
+  .preview-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+  .pchip {
+    background: rgba(56, 189, 248, 0.14);
+    border: 1px solid rgba(56, 189, 248, 0.3);
+    color: #7dd3fc;
+    padding: 4px 10px;
+    border-radius: 8px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12.5px;
+    direction: ltr;
+  }
+  .ac-wrap { position: relative; }
+  .ac-list {
+    position: absolute; top: 100%; right: 0; left: 0; z-index: 50;
+    margin-top: 6px; max-height: 240px; overflow-y: auto;
+    background: rgba(11, 17, 32, 0.97);
+    border: 1px solid rgba(56, 189, 248, 0.32);
+    border-radius: 12px;
+    box-shadow: 0 20px 44px -10px rgba(0, 0, 0, 0.85);
+    display: none;
+  }
+  .ac-item {
+    padding: 9px 13px; cursor: pointer; border-bottom: 1px solid rgba(148,163,184,.12);
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  }
+  .ac-item:hover { background: rgba(56, 189, 248, 0.14); }
+</style>
+
+<div class="topbar">
+  <h1>🏭 ساخت بالک کاربران و ارسال QR تلگرام</h1>
+</div>
+
+<div class="card">
+  <h2>✨ ساخت دسته جدید کاربران در پاسارگارد</h2>
+  <form method="post" action="{{ admin_path }}/bulk/create">
+    <div class="grid grid-2">
+      <div class="field">
+        <label>انتخاب تمپلیت از پاسارگارد (پیشوند، حجم، مدت و گروه خودکار پر می‌شوند)</label>
+        <select id="bulk-tpl-select" name="template_name">
+          <option value="">— انتخاب دستی (بدون تمپلیت) —</option>
+          {% for t in pg_templates %}
+            <option value="{{ t.name }}"
+                    data-prefix="{{ t.prefix }}"
+                    data-gb="{{ t.gb }}"
+                    data-days="{{ t.days }}"
+                    data-groups="{{ t.group_ids }}">
+              {{ t.name }} ({{ t.prefix or 'بدون پیشوند' }} | {{ t.gb }}GB / {{ t.days }} روز)
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label>وضعیت اکانت‌ها</label>
+        <select name="status_mode">
+          <option value="on_hold" selected>🟡 On Hold (شروع زمان از اولین اتصال — پیشنهادی بالک)</option>
+          <option value="active">🟢 Active (فعال از همین لحظه)</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="grid grid-4">
+      <div class="field">
+        <label>پیشوند تمپلیت (Prefix)</label>
+        <input type="text" id="bulk-prefix" name="prefix" placeholder="مثلاً 1-10-" class="ltr">
+      </div>
+      <div class="field">
+        <label>نام پایه (Base Username)</label>
+        <input type="text" id="bulk-base" name="base_username" placeholder="مثلاً M-N31-" class="ltr" required>
+      </div>
+      <div class="field">
+        <label>شماره شروع (Start)</label>
+        <input type="number" id="bulk-start" name="start_number" value="1" min="0" required>
+      </div>
+      <div class="field">
+        <label>تعداد کاربر (Count)</label>
+        <input type="number" id="bulk-count" name="count" value="10" min="1" max="200" required>
+      </div>
+    </div>
+
+    <div class="preview-box">
+      <div style="font-size:12.5px;color:var(--muted);">✨ پیش‌نمایش نام‌های کاربری (Username Preview):</div>
+      <div id="bulk-preview-chips" class="preview-chips">
+        <span class="pchip">1-10-M-N31-1</span>
+      </div>
+    </div>
+
+    <div class="grid grid-4">
+      <div class="field">
+        <label>حجم (گیگابایت — 0=نامحدود)</label>
+        <input type="number" id="bulk-gb" name="data_limit_gb" value="10" min="0" required>
+      </div>
+      <div class="field">
+        <label>مدت (روز)</label>
+        <input type="number" id="bulk-days" name="duration_days" value="30" min="1" required>
+      </div>
+      <div class="field">
+        <label>گروه‌ها (IDs با کاما)</label>
+        <input type="text" id="bulk-groups-text" name="group_ids_text" placeholder="مثلاً 1" class="ltr">
+      </div>
+      <div class="field">
+        <label>یادداشت (اختیاری)</label>
+        <input type="text" name="note" placeholder="مثلاً بسته همکار">
+      </div>
+    </div>
+
+    {% if pg_groups %}
+    <div class="field">
+      <label>یا انتخاب گروه از لیست زنده پاسارگارد:</label>
+      <div class="row-inline" style="background:rgba(2,6,23,.65);padding:10px;border-radius:10px;border:1px solid var(--border);">
+        {% for g in pg_groups %}
+          <label style="margin:0;color:#e5edf7;cursor:pointer;">
+            <input type="checkbox" class="bulk-grp-cb" name="group_ids" value="{{ g.id }}" style="width:auto;">
+            {{ g.name }} <small style="color:var(--muted);">(#{{ g.id }})</small>
+          </label>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+
+    <hr style="border:none;border-top:1px solid var(--border);margin:18px 0;">
+    <h2>✈️ تنظیمات ارسال خودکار QR و لینک به تلگرام</h2>
+    <div class="grid grid-2">
+      <div class="field ac-wrap" data-bulk-rec-url="{{ admin_path }}/api/bulk/recipients/search">
+        <label>گیرنده تلگرام (جستجوی AJAX از گیرندگان ذخیره‌شده و مشتریان — یا مستقیم آیدی عددی بزنید)</label>
+        <input type="text" id="bulk-rec-search" placeholder="جستجو نام، @یوزرنیم، موبایل یا آیدی عددی..." autocomplete="off">
+        <input type="hidden" id="bulk-rec-name" name="recipient_name" value="">
+        <div id="bulk-rec-list" class="ac-list"></div>
+      </div>
+      <div class="field">
+        <label>آیدی عددی گیرنده (خالی = فقط ساخت بدون ارسال)</label>
+        <input type="text" id="bulk-rec-chat-id" name="recipient_chat_id" placeholder="مثلاً 6162287462" class="ltr">
+      </div>
+    </div>
+
+    <div class="field" style="max-width:420px;">
+      <label>🤖 ربات فرستنده (Sender Bot)</label>
+      <select name="sender_bot_id">
+        <option value="">ربات اصلی (Pintra Bot)</option>
+        {% for sb in sender_bots %}
+          <option value="{{ sb.id }}">🤖 {{ sb.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <button class="btn btn-ok" type="submit">🚀 ساخت کاربران و ارسال QR در تلگرام</button>
+  </form>
+</div>
+
+<div class="grid grid-2">
+  <div class="card">
+    <h2>🤖 مدیریت ربات‌های فرستنده (Sender Bots)</h2>
+    <form method="post" action="{{ admin_path }}/bulk/sender-bots/add" class="row-inline" style="margin-bottom:14px;">
+      <input type="text" name="name" placeholder="نام ربات (مثلاً QR Sender)" style="flex:1;min-width:140px;" required>
+      <input type="password" name="token" placeholder="توکن ربات از BotFather..." style="flex:2;min-width:200px;" required>
+      <button class="btn btn-sm" type="submit">➕ افزودن</button>
+    </form>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>نام ربات</th><th>توکن</th><th>عملیات</th></tr></thead>
+        <tbody>
+          {% for sb in sender_bots %}
+          <tr>
+            <td><b>{{ sb.name }}</b></td>
+            <td class="ltr" style="color:var(--muted);">{{ sb.token[:10] }}••••••</td>
+            <td>
+              <form method="post" action="{{ admin_path }}/bulk/sender-bots/{{ sb.id }}/delete" onsubmit="return confirm('حذف شود؟')">
+                <button class="btn btn-sm btn-danger" type="submit">حذف</button>
+              </form>
+            </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="3" style="color:var(--muted);">ربات فرستنده جداگانه‌ای ثبت نشده (از ربات اصلی استفاده می‌شود).</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>👥 گیرندگان ذخیره‌شده بالک (همکاران / خودتان)</h2>
+    <form method="post" action="{{ admin_path }}/bulk/recipients/add" class="grid grid-2" style="gap:8px;margin-bottom:14px;">
+      <input type="text" name="name" placeholder="نام (مثلاً ممد یا خودم)" required>
+      <input type="text" name="telegram_id" placeholder="آیدی عددی تلگرام" class="ltr" required>
+      <input type="text" name="telegram_username" placeholder="یوزرنیم بدون @ (اختیاری)" class="ltr">
+      <button class="btn btn-sm" type="submit">➕ ذخیره گیرنده</button>
+    </form>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>نام</th><th>آیدی عددی</th><th>عملیات</th></tr></thead>
+        <tbody>
+          {% for r in recipients %}
+          <tr>
+            <td><b>{{ r.name }}</b> {% if r.telegram_username %}<small class="ltr" style="color:var(--muted);">@{{ r.telegram_username }}</small>{% endif %}</td>
+            <td class="ltr">{{ r.telegram_id }}</td>
+            <td>
+              <form method="post" action="{{ admin_path }}/bulk/recipients/{{ r.id }}/delete" onsubmit="return confirm('حذف شود؟')">
+                <button class="btn btn-sm btn-danger" type="submit">حذف</button>
+              </form>
+            </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="3" style="color:var(--muted);">هنوز گیرنده‌ای ذخیره نشده است.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <h2>📜 تاریخچه دسته‌های بالک قبلی</h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>الگوی نام‌ها</th>
+          <th>پلن</th>
+          <th>ساخت / ارسال</th>
+          <th>گیرنده و فرستنده</th>
+          <th>تاریخ</th>
+          <th>عملیات</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for b in batches %}
+        <tr>
+          <td>{{ b.id }}</td>
+          <td class="ltr"><b>{{ b.prefix }}{{ b.base_username }}{{ b.start_number }}..{{ b.start_number + b.count - 1 }}</b></td>
+          <td>{{ b.data_limit_gb }}GB / {{ b.duration_days }}d<br><small style="color:var(--muted);">{{ b.status_mode }}</small></td>
+          <td><span class="badge b-ok">{{ b.created_count }} ساخت</span> <span class="badge b-info">{{ b.sent_count }} ارسال</span></td>
+          <td>{{ b.recipient_name or '—' }}<br><small style="color:var(--muted);">{{ b.sender_bot_name }}</small></td>
+          <td>{{ to_jalali(b.created_at) }}</td>
+          <td>
+            {% if b.recipient_chat_id %}
+            <form method="post" action="{{ admin_path }}/bulk/batches/{{ b.id }}/resend">
+              <button class="btn btn-sm btn-ghost" type="submit">🔁 ارسال مجدد QR</button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="7" style="color:var(--muted);">هنوز دسته بالکی ساخته نشده است.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
