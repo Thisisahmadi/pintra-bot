@@ -20,6 +20,7 @@ from sqlalchemy import desc, func, select
 from app.bot.handlers.onboarding import ensure_approved_or_start_onboarding, get_customer_by_tg
 from app.bot.keyboards import (
     BTN_ACCOUNT,
+    BTN_ADMIN_MENU,
     BTN_CANCEL,
     BTN_FREE_CREDIT,
     BTN_FREE_TEST,
@@ -68,7 +69,8 @@ router = Router(name="menu")
 @router.message(F.text == BTN_CANCEL)
 async def handle_cancel(message: Message, state: FSMContext) -> None:
     await state.clear()
-    await message.answer("عملیات لغو شد.", reply_markup=main_menu_keyboard())
+    is_admin = bool(message.from_user and message.from_user.id in get_settings().admin_ids)
+    await message.answer("عملیات لغو شد.", reply_markup=main_menu_keyboard(is_admin=is_admin))
 
 
 @router.message(F.text == BTN_ACCOUNT)
@@ -783,6 +785,7 @@ async def _preapprove_user_by_tg_id(
 
 
 @router.message(Command("admin"))
+@router.message(F.text == BTN_ADMIN_MENU)
 async def cmd_admin_panel(message: Message) -> None:
     if not message.from_user or message.from_user.id not in get_settings().admin_ids:
         return

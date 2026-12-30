@@ -67,7 +67,8 @@ async def cmd_start(message: Message, state: FSMContext) -> None:
     factory = get_session_factory()
     async with factory() as session:
         welcome = await get_setting(session, "welcome_text")
-    await message.answer(welcome, parse_mode="HTML", reply_markup=main_menu_keyboard())
+    is_admin = bool(message.from_user and message.from_user.id in get_settings().admin_ids)
+    await message.answer(welcome, parse_mode="HTML", reply_markup=main_menu_keyboard(is_admin=is_admin))
 
 
 @router.message(OnboardingStates.waiting_full_name)
@@ -141,7 +142,7 @@ async def step_mobile(message: Message, state: FSMContext) -> None:
                 await message.answer(
                     f"🎉 خوش آمدید <b>{existing_by_mobile.full_name}</b>! حساب شما تایید و فعال شد.\n\n{welcome}",
                     parse_mode="HTML",
-                    reply_markup=main_menu_keyboard(),
+                    reply_markup=main_menu_keyboard(is_admin=(tg_id in settings.admin_ids)),
                 )
                 return
 
@@ -181,7 +182,7 @@ async def step_mobile(message: Message, state: FSMContext) -> None:
             await message.answer(
                 f"✅ ثبت‌نام شما با موفقیت انجام شد!\n\n{welcome}",
                 parse_mode="HTML",
-                reply_markup=main_menu_keyboard(),
+                reply_markup=main_menu_keyboard(is_admin=is_admin),
             )
             return
 

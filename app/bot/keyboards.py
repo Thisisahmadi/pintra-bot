@@ -25,27 +25,31 @@ BTN_WEB_PANEL = "🌐 پنل وب"
 BTN_GUIDE = "🔗 راهنمای اتصال"
 BTN_FREE_TEST = "⌛ تست رایگان"
 BTN_SUPPORT = "💬 پشتیبانی"
+BTN_ADMIN_MENU = "🛠 پنل مدیریت (ادمین)"
 BTN_CANCEL = "❌ انصراف"
 
 
-def main_menu_keyboard() -> ReplyKeyboardMarkup:
-    return ReplyKeyboardMarkup(
-        keyboard=[
-            [KeyboardButton(text=BTN_RENEW), KeyboardButton(text=BTN_BUY)],
-            [KeyboardButton(text=BTN_WEB_PANEL)],
-            [
-                KeyboardButton(text=BTN_HISTORY),
-                KeyboardButton(text=BTN_PLANS),
-                KeyboardButton(text=BTN_SERVICES),
-            ],
-            [
-                KeyboardButton(text=BTN_FREE_CREDIT),
-                KeyboardButton(text=BTN_WALLET),
-                KeyboardButton(text=BTN_ACCOUNT),
-            ],
-            [KeyboardButton(text=BTN_FREE_TEST), KeyboardButton(text=BTN_GUIDE)],
-            [KeyboardButton(text=BTN_SUPPORT)],
+def main_menu_keyboard(is_admin: bool = False) -> ReplyKeyboardMarkup:
+    rows = [
+        [KeyboardButton(text=BTN_RENEW), KeyboardButton(text=BTN_BUY)],
+        [KeyboardButton(text=BTN_WEB_PANEL)],
+        [
+            KeyboardButton(text=BTN_HISTORY),
+            KeyboardButton(text=BTN_PLANS),
+            KeyboardButton(text=BTN_SERVICES),
         ],
+        [
+            KeyboardButton(text=BTN_FREE_CREDIT),
+            KeyboardButton(text=BTN_WALLET),
+            KeyboardButton(text=BTN_ACCOUNT),
+        ],
+        [KeyboardButton(text=BTN_FREE_TEST), KeyboardButton(text=BTN_GUIDE)],
+        [KeyboardButton(text=BTN_SUPPORT)],
+    ]
+    if is_admin:
+        rows.append([KeyboardButton(text=BTN_ADMIN_MENU)])
+    return ReplyKeyboardMarkup(
+        keyboard=rows,
         resize_keyboard=True,
         input_field_placeholder="از منوی زیر انتخاب کنید...",
     )
