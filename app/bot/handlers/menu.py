@@ -764,6 +764,18 @@ async def _preapprove_user_by_tg_id(
         vpn_note = ""
         uname = vpn_username.strip()
         if uname:
+            user_data = None
+            if get_settings().pasarguard_url.strip():
+                try:
+                    user_data = await PasarGuardClient().get_user(uname)
+                except Exception as exc:
+                    vpn_note = f"\n⚠️ خطا در استعلام سرویس <code>{uname}</code> از پاسارگارد: {str(exc)[:80]}"
+                    uname = ""
+                if uname and not user_data:
+                    vpn_note = f"\n❌ سرویس <code>{uname}</code> در پنل پاسارگارد یافت نشد و متصل نشد."
+                    uname = ""
+
+        if uname:
             existing_acc = (
                 await session.execute(
                     select(VpnAccount).where(VpnAccount.pasarguard_username == uname)
@@ -772,8 +784,18 @@ async def _preapprove_user_by_tg_id(
             if existing_acc:
                 existing_acc.customer_id = cust.id
             else:
-                session.add(VpnAccount(customer_id=cust.id, pasarguard_username=uname))
-            vpn_note = f"\n🔗 سرویس <code>{uname}</code> هم به این کاربر متصل شد."
+                session.add(
+                    VpnAccount(
+                        customer_id=cust.id,
+                        pasarguard_username=uname,
+                        last_status=str((user_data or {}).get("status") or ""),
+                        last_expire=str((user_data or {}).get("expire") or ""),
+                        last_data_limit=(user_data or {}).get("data_limit"),
+                        last_used_traffic=(user_data or {}).get("used_traffic"),
+                        had_next_plan=isinstance((user_data or {}).get("next_plan"), dict) and bool((user_data or {}).get("next_plan")),
+                    )
+                )
+            vpn_note = f"\n🔗 سرویس <code>{uname}</code> تایید و به این کاربر متصل شد."
 
         await session.commit()
 

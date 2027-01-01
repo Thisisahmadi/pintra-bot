@@ -510,6 +510,17 @@ def build_admin_router(prefix: str = "/admin") -> APIRouter:
         uname = pasarguard_username.strip()
         if not uname:
             return _reply(request, "/customers", err="یوزرنیم خالی است")
+
+        # Verify the user actually exists on PasarGuard before linking
+        pg = getattr(request.app.state, "pg_client", None) or PasarGuardClient()
+        try:
+            user_data = await pg.get_user(uname)
+        except Exception as exc:
+            return _reply(request, "/customers", err=f"خطا در استعلام از پاسارگارد: {str(exc)[:100]}")
+
+        if not user_data:
+            return _reply(request, "/customers", err=f"کاربری با نام «{uname}» در پنل پاسارگارد وجود ندارد!")
+
         factory = get_session_factory()
         async with factory() as session:
             existing = (
@@ -517,10 +528,25 @@ def build_admin_router(prefix: str = "/admin") -> APIRouter:
             ).scalar_one_or_none()
             if existing:
                 existing.customer_id = cust_id
+                existing.last_status = str(user_data.get("status") or "")
+                existing.last_expire = str(user_data.get("expire") or "")
+                existing.last_data_limit = user_data.get("data_limit")
+                existing.last_used_traffic = user_data.get("used_traffic")
+                existing.had_next_plan = isinstance(user_data.get("next_plan"), dict) and bool(user_data.get("next_plan"))
             else:
-                session.add(VpnAccount(customer_id=cust_id, pasarguard_username=uname))
+                session.add(
+                    VpnAccount(
+                        customer_id=cust_id,
+                        pasarguard_username=uname,
+                        last_status=str(user_data.get("status") or ""),
+                        last_expire=str(user_data.get("expire") or ""),
+                        last_data_limit=user_data.get("data_limit"),
+                        last_used_traffic=user_data.get("used_traffic"),
+                        had_next_plan=isinstance(user_data.get("next_plan"), dict) and bool(user_data.get("next_plan")),
+                    )
+                )
             await session.commit()
-        return _reply(request, "/customers", msg=f"سرویس {uname} متصل شد", refresh=True)
+        return _reply(request, "/customers", msg=f"سرویس {uname} تایید و متصل شد", refresh=True)
 
     @router.post("/customers/{cust_id}/unlink-vpn/{acc_id}")
     async def admin_unlink_vpn(request: Request, cust_id: int, acc_id: int):
