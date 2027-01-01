@@ -58,22 +58,31 @@
   </div>
 
   <div class="card">
-    <h2>🚀 آخرین نوتیف‌های شروع پلن بعدی</h2>
+    <h2>🔔 آخرین نوتیفیکیشن‌های ارسال‌شده</h2>
     <div class="table-wrap">
       <table>
         <thead>
-          <tr><th>سرویس</th><th>مشتری</th><th>ارسال</th><th>تاریخ</th></tr>
+          <tr><th>سرویس</th><th>مشتری</th><th>نوع نوتیف</th><th>ارسال</th><th>تاریخ</th></tr>
         </thead>
         <tbody>
           {% for n in recent_notifs %}
           <tr>
             <td><span class="ltr">{{ n.pasarguard_username }}</span></td>
             <td>{{ cust_map[n.customer_id].full_name if n.customer_id in cust_map else '-' }}</td>
+            <td>
+              <span class="badge b-info">{{ notif_type_label(n.event_type) }}</span>
+              {% if n.message_text %}
+              <details style="margin-top:4px;">
+                <summary style="cursor:pointer;font-size:11.5px;color:var(--accent);">👁 مشاهده متن پیام</summary>
+                <div style="margin-top:6px;padding:8px 10px;border-radius:8px;background:rgba(2,6,23,.75);border:1px solid var(--border);font-size:12px;white-space:pre-line;line-height:1.7;max-width:320px;">{{ n.message_text|striptags }}</div>
+              </details>
+              {% endif %}
+            </td>
             <td>{% if n.sent_ok %}<span class="badge b-ok">ارسال شد</span>{% else %}<span class="badge b-err">خطا</span>{% endif %}</td>
             <td>{{ to_jalali(n.created_at) }}</td>
           </tr>
           {% else %}
-          <tr><td colspan="4" style="color:var(--muted);">هنوز نوتیفی ارسال نشده است.</td></tr>
+          <tr><td colspan="5" style="color:var(--muted);">هنوز نوتیفی ارسال نشده است.</td></tr>
           {% endfor %}
         </tbody>
       </table>

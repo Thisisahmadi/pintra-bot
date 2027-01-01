@@ -44,9 +44,28 @@ from app.web.auth import (
 )
 
 logger = logging.getLogger(__name__)
+def _notif_type_label(event_type: str) -> str:
+    et = (event_type or "").lower()
+    if et == "next_plan_started":
+        return "🚀 شروع پلن بعدی"
+    if et.startswith("low_traffic_") and et.endswith("mb"):
+        raw = et[len("low_traffic_"):-2]
+        if raw.isdigit():
+            mb = int(raw)
+            if mb >= 1024 and mb % 1024 == 0:
+                return f"📉 حجم < {mb // 1024} گیگ"
+            return f"📉 حجم < {mb} مگ"
+    if et.startswith("low_time_") and et.endswith("d"):
+        raw = et[len("low_time_"):-1]
+        if raw.isdigit():
+            return f"⏳ انقضا < {raw} روز"
+    return event_type or "نوتیف"
+
+
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 templates.env.globals["format_tomans"] = format_tomans
 templates.env.globals["to_jalali"] = to_jalali_str
+templates.env.globals["notif_type_label"] = _notif_type_label
 
 
 def build_admin_router(prefix: str = "/admin") -> APIRouter:
