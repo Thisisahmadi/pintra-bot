@@ -68,7 +68,7 @@ class NovinoPayClient:
         callback_url: str,
         mobile: str = "",
         name: str = "",
-        description: str = "پرداخت سرویس پینترا",
+        description: str = "پرداخت سفارش",
     ) -> PaymentRequestResult:
         merchant_id = self.settings.novinopay_merchant_id.strip()
         if not merchant_id:

@@ -128,13 +128,14 @@ async def create_order_and_payment(
 
     settings = get_settings()
     client = novino_client or NovinoPayClient(settings)
+    gateway_desc = f"سفارش {invoice_code}" + (f" - {customer.mobile}" if customer.mobile else "")
     req_res = await client.request_payment(
         amount_tomans=payable,
         invoice_code=invoice_code,
         callback_url=settings.callback_url,
         mobile=customer.mobile or "",
         name=customer.full_name or f"User {customer.id}",
-        description=f"{plan_title} ({invoice_code})",
+        description=gateway_desc,
     )
 
     if req_res.success:
